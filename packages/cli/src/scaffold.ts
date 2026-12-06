@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
 import type { ScaffoldInput } from "./schemas.js";
 import { DEFAULTS } from "./defaults.js";
+import { getStateTimezone } from "./states.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -84,6 +85,7 @@ const config: SiteConfig = ${JSON.stringify(
         domain: input.contact.domain,
       },
       url,
+      timezone: input.timezone ?? getStateTimezone(input.location.stateAbbrev ?? ""),
       socials: input.socials ?? {},
       auth: {
         allowedEmails: input.auth?.allowedEmails ?? [input.contact.email],
@@ -94,12 +96,18 @@ const config: SiteConfig = ${JSON.stringify(
       email: {
         fromName,
         fromAddress,
+        ...(input.email?.replyTo ? { replyTo: input.email.replyTo } : {}),
       },
+      ...(input.analytics?.ga4MeasurementId ? { analytics: input.analytics } : {}),
+      ...(input.lightning ? { lightning: input.lightning } : {}),
+      store: input.store ?? { enabled: false },
+      portal: input.portal ?? { enabled: false },
       theme: { colors, fonts },
       programs: input.programs ?? d.programs ?? [],
       donations: input.donations ?? { enabled: false },
       nav: {
-        links: ["about", "events", "posts", "education", "donate", "contact"],
+        // Links whose feature is off hide themselves; donate is a separate button.
+        links: ["about", "events", "get-involved", "posts", "education", "partners", "map", "store", "contact"],
       },
       footer: {
         tagline: "don't trust. verify.",
@@ -140,7 +148,7 @@ function buildFaqs(): object {
 }
 
 function buildDonationTiers(): object[] {
-  // Empty — donation tiers section will be hidden until configured
+  // Empty — the membership tiers section stays hidden until tiers are added
   return [];
 }
 

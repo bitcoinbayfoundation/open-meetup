@@ -1,87 +1,92 @@
-import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
-import { Analytics } from "@vercel/analytics/next";
-import { SpeedInsights } from "@vercel/speed-insights/next";
-import config from "@/site.config";
-import "./globals.css";
-import Nav from "./nav";
-import Footer from "./footer";
+import type { Metadata } from 'next'
+import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google'
+import config from '@/site.config'
+import { serializeJsonLd } from '@/lib/json-ld'
+import { DEFAULT_OG_IMAGE } from '@/lib/og'
+import './globals.css'
+import Nav from './nav'
+import Footer from './footer'
+import { HIDDEN_PATHS } from '@/lib/feature-pages'
+import Telemetry from './telemetry'
+import { hasText } from '@/lib/text'
 
 const plexSans = IBM_Plex_Sans({
-  variable: "--font-plex-sans",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  display: "swap",
-});
+  variable: '--font-plex-sans',
+  subsets: ['latin'],
+  weight: ['300', '400', '500', '600', '700'],
+  display: 'swap',
+})
 
 const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  display: "swap",
-});
+  variable: '--font-plex-mono',
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap',
+})
+
+const shareTitle = `${config.org.name} — ${config.location.city}'s Bitcoin Community`
+const shareDescription = `${config.location.city}'s ${config.legal.nonprofitStatus} nonprofit for Bitcoin education, meetups, and community events. Join us in ${config.location.city}, ${config.location.stateAbbrev}.`
 
 export const metadata: Metadata = {
   title: `${config.org.name} — Bitcoin Meetups in ${config.location.city}, ${config.location.stateAbbrev}`,
   description: config.org.description,
   keywords: config.seo.keywords,
   icons: {
-    icon: "/favicon.svg",
+    icon: '/favicon.svg',
   },
   openGraph: {
-    title: `${config.org.name} — ${config.location.city}'s Bitcoin Community`,
-    description: `${config.location.city}'s ${config.legal.nonprofitStatus} nonprofit for Bitcoin education, meetups, and community events. Join us in ${config.location.city}, ${config.location.stateAbbrev}.`,
+    title: shareTitle,
+    description: shareDescription,
     images: [
       {
-        url: "/og/home.png",
+        url: DEFAULT_OG_IMAGE,
         width: 1200,
         height: 630,
         alt: `${config.org.name} — Bitcoin community in ${config.location.city}, ${config.location.state}`,
       },
     ],
-    type: "website",
+    type: 'website',
     siteName: config.org.name,
-    locale: "en_US",
+    locale: 'en_US',
   },
   twitter: {
-    card: "summary_large_image",
-    title: `${config.org.name} — ${config.location.city}'s Bitcoin Community`,
-    description: `${config.location.city}'s ${config.legal.nonprofitStatus} nonprofit for Bitcoin education, meetups, and community events. Join us in ${config.location.city}, ${config.location.stateAbbrev}.`,
-    images: ["/og/home.png"],
+    card: 'summary_large_image',
+    title: shareTitle,
+    description: shareDescription,
+    images: [DEFAULT_OG_IMAGE],
   },
   metadataBase: new URL(
-    process.env.BETTER_AUTH_URL || config.url,
+    hasText(process.env.BETTER_AUTH_URL) ? process.env.BETTER_AUTH_URL : config.url,
   ),
-  alternates: {
-    canonical: config.url,
-  },
+  // No canonical here: every page would inherit the homepage's. Pages set
+  // their own through genMetadata({ path }).
   other: {
-    generator: "Open Meetup by Bitcoin Bay Foundation — bitcoinbay.foundation",
+    generator: 'Open Meetup',
   },
-};
+}
 
 const organizationJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "NonprofitOrganization",
+  '@context': 'https://schema.org',
+  '@type': 'NonprofitOrganization',
   name: config.org.name,
   alternateName: config.org.shortName,
   url: config.url,
-  logo: `${config.url}/brand/logo.png`,
-  image: `${config.url}/og.webp`,
+  logo: `${config.url}/brand/logo.svg`,
+  image: `${config.url}${DEFAULT_OG_IMAGE}`,
   description: config.org.description,
   foundingDate: config.org.foundedDate,
   taxID: config.legal.ein,
   nonprofitStatus: config.legal.nonprofitStatus,
   areaServed: {
-    "@type": "City",
+    '@type': 'City',
     name: config.location.city,
     containedInPlace: {
-      "@type": "State",
+      '@type': 'State',
       name: config.location.state,
     },
   },
   address: {
-    "@type": "PostalAddress",
+    '@type': 'PostalAddress',
     streetAddress: config.location.streetAddress,
     addressLocality: config.location.locality,
     addressRegion: config.location.stateAbbrev,
@@ -89,89 +94,79 @@ const organizationJsonLd = {
     addressCountry: config.location.country,
   },
   sameAs: [
-    config.socials.x,
-    config.socials.youtube,
-    config.socials.instagram,
-    config.socials.facebook,
+    ...Object.values(config.socials),
     ...(config.meetup ? [`https://www.meetup.com/${config.meetup.groupSlug}/`] : []),
-  ].filter(Boolean),
-  keywords: config.seo.keywords.join(", "),
+  ].filter(hasText),
+  keywords: config.seo.keywords.join(', '),
   knowsAbout: [
-    "Bitcoin",
-    "Blockchain Technology",
-    "Lightning Network",
-    "Digital Currency",
-    "Sound Money",
-    "Self-Custody",
+    'Bitcoin',
+    'Blockchain Technology',
+    'Lightning Network',
+    'Digital Currency',
+    'Sound Money',
+    'Self-Custody',
   ],
-};
+}
 
 const websiteJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "WebSite",
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
   name: config.org.name,
   alternateName: config.org.shortName,
   url: config.url,
   description: config.org.description,
   publisher: {
-    "@type": "Organization",
+    '@type': 'Organization',
     name: config.org.name,
     url: config.url,
   },
-  creator: {
-    "@type": "Organization",
-    name: "Bitcoin Bay Foundation",
-    url: "https://bitcoinbay.foundation",
-  },
-  inLanguage: "en-US",
-};
+  inLanguage: 'en-US',
+}
+
+/** The palette from site.config, over the defaults in globals.css. */
+const themeCss = `:root {
+  --theme-dark: ${config.theme.colors.dark};
+  --theme-dark-alt: ${config.theme.colors.darkAlt};
+  --theme-primary: ${config.theme.colors.primary};
+  --theme-accent: ${config.theme.colors.accent};
+  --theme-accent-alt: ${config.theme.colors.accentAlt};
+  --theme-highlight: ${config.theme.colors.highlight};
+  --theme-warm: ${config.theme.colors.warm};
+  --theme-surface: ${config.theme.colors.surface};
+  --theme-white: ${config.theme.colors.white};
+}`
 
 export default function RootLayout({
   children,
 }: Readonly<{
-  children: React.ReactNode;
+  children: React.ReactNode
 }>) {
   return (
     <html
       lang="en"
-      className={`${plexSans.variable} ${plexMono.variable} antialiased`}
+      className={`${plexSans.variable} ${plexMono.variable} dark scroll-smooth antialiased`}
     >
       <head>
-        <style
-          dangerouslySetInnerHTML={{
-            __html: `:root {
-  --color-t-dark: ${config.theme.colors.dark};
-  --color-t-dark-alt: ${config.theme.colors.darkAlt};
-  --color-t-primary: ${config.theme.colors.primary};
-  --color-t-accent: ${config.theme.colors.accent};
-  --color-t-accent-alt: ${config.theme.colors.accentAlt};
-  --color-t-highlight: ${config.theme.colors.highlight};
-  --color-t-warm: ${config.theme.colors.warm};
-  --color-t-surface: ${config.theme.colors.surface};
-  --color-t-white: ${config.theme.colors.white};
-}`,
-          }}
-        />
-        <link rel="preconnect" href="https://f.vimeocdn.com" />
-        <link rel="preconnect" href="https://i.vimeocdn.com" />
-        <link rel="preconnect" href="https://gf3ot543c0hsecwt.public.blob.vercel-storage.com" />
-        <link rel="dns-prefetch" href="https://gf3ot543c0hsecwt.public.blob.vercel-storage.com" />
+        <style dangerouslySetInnerHTML={{ __html: themeCss }} />
       </head>
       <body className="min-h-screen">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationJsonLd) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
         />
-        <Nav />
+        <Nav hiddenPaths={HIDDEN_PATHS} />
         {children}
-        <Footer />
-        <Analytics />
-        <SpeedInsights />
+        <Footer hiddenPaths={HIDDEN_PATHS} />
+        <Telemetry
+          gaId={
+            process.env.VERCEL_ENV === 'production' ? config.analytics?.ga4MeasurementId : undefined
+          }
+        />
       </body>
     </html>
-  );
+  )
 }

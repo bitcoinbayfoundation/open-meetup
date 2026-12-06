@@ -1,75 +1,79 @@
-import { auth } from "./auth";
-import { pool } from "./db";
-import { NextResponse } from "next/server";
+import { auth } from './auth'
+import { pool } from './db'
+import { NextResponse } from 'next/server'
+import { log } from './logger'
+import { hasText } from './text'
+
+const logger = log('api-key')
 
 type VerifyResult =
   | { ok: true; userId: string; attributedUserId: string | null }
-  | { ok: false; response: NextResponse };
+  | { ok: false; response: NextResponse }
+
+type VerifyApiKeyResult = Awaited<ReturnType<typeof auth.api.verifyApiKey>>
+
+function logVerifyResult(result: VerifyApiKeyResult) {
+  logger.info('verifyApiKey result', {
+    valid: result.valid,
+    keyId: result.key?.id,
+    keyName: result.key?.name,
+    keyEnabled: result.key?.enabled,
+  })
+}
 
 export async function requireApiKey(request: Request): Promise<VerifyResult> {
-  const header = request.headers.get("authorization");
-  console.log("[api-key] Authorization header present:", !!header);
-  console.log("[api-key] Header starts with 'Bearer ':", header?.startsWith("Bearer ") ?? false);
-  if (!header?.startsWith("Bearer ")) {
-    console.log("[api-key] REJECTED: missing or malformed Authorization header");
-    console.log("[api-key] Raw header value prefix:", header?.slice(0, 20) ?? "(null)");
+  const header = request.headers.get('authorization')
+  logger.info('authorization header present', {
+    present: hasText(header),
+    startsWithBearer: header?.startsWith('Bearer ') ?? false,
+  })
+  if (!header?.startsWith('Bearer ')) {
+    logger.warn('rejected: missing or malformed Authorization header')
     return {
       ok: false,
       response: NextResponse.json(
-        { error: "Missing or invalid Authorization header" },
+        { error: 'Missing or invalid Authorization header' },
         { status: 401 },
       ),
-    };
+    }
   }
 
-  const key = header.slice(7);
-  console.log("[api-key] Key length:", key.length);
-  console.log("[api-key] Key prefix:", key.slice(0, 8) + "...");
-  console.log("[api-key] Key has whitespace/newlines:", /\s/.test(key));
+  const key = header.slice(7)
+  logger.info('verifying API key', { keyLength: key.length, hasWhitespace: /\s/.test(key) })
 
-  let result: Awaited<ReturnType<typeof auth.api.verifyApiKey>>;
+  let result: VerifyApiKeyResult
   try {
-    result = await auth.api.verifyApiKey({ body: { key } });
-    console.log("[api-key] verifyApiKey result:", JSON.stringify({
-      valid: result.valid,
-      error: result.error,
-      keyId: result.key?.id,
-      keyName: result.key?.name,
-      keyEnabled: result.key?.enabled,
-      keyExpiresAt: result.key?.expiresAt,
-      keyReferenceId: result.key?.referenceId,
-    }));
+    result = await auth.api.verifyApiKey({ body: { key } })
+    logVerifyResult(result)
   } catch (err) {
-    console.error("[api-key] verifyApiKey threw:", err);
+    logger.error('verifyApiKey threw an exception', { err })
     return {
       ok: false,
-      response: NextResponse.json(
-        { error: "API key verification failed" },
-        { status: 401 },
-      ),
-    };
+      response: NextResponse.json({ error: 'API key verification failed' }, { status: 401 }),
+    }
   }
 
   if (!result.valid || !result.key) {
-    console.log("[api-key] REJECTED: key not valid. Error:", result.error);
+    logger.warn('rejected: key not valid', { error: result.error })
+    const message = result.error?.message
     return {
       ok: false,
       response: NextResponse.json(
-        { error: result.error?.message || "Invalid API key" },
+        { error: message === undefined || message === '' ? 'Invalid API key' : message },
         { status: 401 },
       ),
-    };
+    }
   }
 
-  const userId = result.key.referenceId!;
+  const userId = result.key.referenceId
 
   // Check if this key has an attributed user
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<{ user_id: string }>(
     `SELECT user_id FROM api_key_users WHERE api_key_id = $1`,
     [result.key.id],
-  );
+  )
 
-  const attributedUserId = rows.length > 0 ? rows[0].user_id : null;
+  const attributedUserId = rows.at(0)?.user_id ?? null
 
-  return { ok: true, userId, attributedUserId };
+  return { ok: true, userId, attributedUserId }
 }

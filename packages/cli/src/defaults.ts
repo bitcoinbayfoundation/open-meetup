@@ -49,4 +49,6 @@ export const DEFAULTS: ScaffoldInput = {
   donations: {
     enabled: false,
   },
+  store: { enabled: false },
+  portal: { enabled: false },
 };

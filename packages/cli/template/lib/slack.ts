@@ -1,21 +1,32 @@
-import { WebClient } from "@slack/web-api";
+import { WebClient, type ChatPostMessageArguments } from '@slack/web-api'
+import { log } from './logger'
+import { hasText } from './text'
 
-export const isSlackConfigured = !!process.env.SLACK_BOT_TOKEN;
+const logger = log('slack')
 
-const slack = isSlackConfigured
-  ? new WebClient(process.env.SLACK_BOT_TOKEN)
-  : null;
+const token = process.env.SLACK_BOT_TOKEN
 
-export async function sendSlackMessage(
-  channel: string,
-  text: string,
-  blocks?: Record<string, unknown>[],
-) {
-  if (!slack) return;
+export const isSlackConfigured = hasText(token)
 
-  await slack.chat.postMessage({
+// Bound to the client. Called by name, it doesn't read as window.postMessage.
+const postMessage = hasText(token) ? new WebClient(token).chat.postMessage : null
+
+/** A Block Kit block, as chat.postMessage takes it. */
+export type SlackBlock = NonNullable<
+  Extract<ChatPostMessageArguments, { blocks: unknown }>['blocks']
+>[number]
+
+export async function sendSlackMessage(channel: string, text: string, blocks?: SlackBlock[]) {
+  if (!postMessage) {
+    logger.warn('SLACK_BOT_TOKEN is not set, skipping message')
+    return
+  }
+
+  logger.info('sending slack message', { channel })
+  await postMessage({
     channel,
     text,
     ...(blocks && { blocks }),
-  });
+  })
+  logger.info('slack message sent', { channel })
 }

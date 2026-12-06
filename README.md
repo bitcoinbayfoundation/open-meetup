@@ -20,14 +20,18 @@ We built Bitcoin Bay's website from scratch — events, blog, donation checkout,
 
 One command. Answer a few questions. Deploy to Vercel. You have a production website with:
 
-- Event management with optional Meetup.com sync
+- Event management with optional Meetup.com sync, a calendar feed (`/events.ics`), and add-to-calendar links
 - Blog CMS with markdown editor
-- Bitcoin donations via Zaprite (on-chain, Lightning, card, bank transfer)
-- Newsletter with Resend
+- Newsletters with Resend: write and send from the admin, publish posts and events as emails, tracked links, welcome emails
+- Bitcoin donations via Zaprite (on-chain, Lightning, card, bank transfer) with recurring membership tiers
+- A merch store with sizes, inventory and order management
+- Your own Lightning Address and an L402 tip jar, paid straight to your LND node
+- A Get Involved portal: bounties paid in sats over Lightning, nostr sign-in for contributors, volunteer intake, and a public ledger
 - Bitcoin merchant map powered by BTC Map
-- Photo gallery with drag-and-drop uploads
-- Contact form with Telegram/Slack notifications
-- Admin panel with 2FA
+- Photo and video gallery with drag-and-drop uploads
+- Contact form with Telegram/Slack notifications and an admin inbox
+- A Bitcoin glossary, privacy policy, and partners page
+- Admin dashboard with 2FA
 - Doctor page that tells you exactly what's configured and what's not
 - Full docs at `/docs` explaining every integration
 

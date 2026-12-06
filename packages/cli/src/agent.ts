@@ -61,5 +61,7 @@ function mergeWithDefaults(input: ScaffoldInput): ScaffoldInput {
     },
     programs: input.programs ?? DEFAULTS.programs,
     donations: input.donations ?? DEFAULTS.donations,
+    store: input.store ?? DEFAULTS.store,
+    portal: input.portal ?? DEFAULTS.portal,
   };
 }

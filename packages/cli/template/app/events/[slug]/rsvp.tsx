@@ -1,89 +1,113 @@
-"use client";
+'use client'
 
-import { useState, type FormEvent } from "react";
-import type { Rsvp } from "@/lib/events";
+import { useState, type SubmitEvent } from 'react'
+import { z } from 'zod'
+import type { Rsvp } from '@/lib/events'
+import { gaEvent } from '@/lib/gtag'
+import { readApiError, readJson } from '@/lib/json'
+
+const RsvpResponse = z.object({
+  id: z.string(),
+  event_id: z.string(),
+  name: z.string(),
+  created_at: z.string(),
+}) satisfies z.ZodType<Rsvp>
 
 interface Props {
-  eventId: string;
-  initialRsvps: Rsvp[];
+  eventId: string
+  initialRsvps: Rsvp[]
 }
 
 export default function EventRsvp({ eventId, initialRsvps }: Props) {
-  const [rsvps, setRsvps] = useState<Rsvp[]>(initialRsvps);
-  const [name, setName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [error, setError] = useState("");
+  const [rsvps, setRsvps] = useState<Rsvp[]>(initialRsvps)
+  const [name, setName] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
+  const [error, setError] = useState('')
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return;
+  async function handleSubmit(e: SubmitEvent) {
+    e.preventDefault()
+    if (name.trim() === '') return
 
-    setSubmitting(true);
-    setError("");
+    setSubmitting(true)
+    setError('')
 
     try {
       const res = await fetch(`/api/events/${eventId}/rsvp`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim() }),
-      });
+      })
 
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error ?? "Failed to RSVP");
-      }
+      if (!res.ok) throw new Error(await readApiError(res, 'Failed to RSVP'))
 
-      const rsvp = await res.json();
-      setRsvps((prev) => [...prev, rsvp]);
-      setName("");
-      setSubmitted(true);
+      const rsvp = await readJson(res, RsvpResponse)
+      setRsvps((prev) => [...prev, rsvp])
+      setName('')
+      setSubmitted(true)
+      gaEvent('event_rsvp', { event_id: eventId })
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(err instanceof Error ? err.message : 'Something went wrong')
     } finally {
-      setSubmitting(false);
+      setSubmitting(false)
     }
   }
 
   return (
     <div className="border border-t-surface/10 p-6">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="font-mono font-bold lowercase text-t-surface text-sm">
-          attending
-        </h3>
-        <span className="font-mono text-[0.65rem] text-t-accent">
-          {rsvps.length} going
-        </span>
+      <div className="mb-4 flex items-center justify-between">
+        <h3 className="font-mono text-sm font-bold text-t-surface lowercase">attending</h3>
+        <span className="font-mono text-[0.65rem] text-t-accent">{rsvps.length} going</span>
       </div>
 
       {/* RSVP form */}
       {!submitted ? (
-        <form onSubmit={handleSubmit} className="flex gap-2 mb-4">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="mb-4 flex flex-col gap-2 sm:flex-row"
+        >
+          <label htmlFor={`rsvp-name-${eventId}`} className="sr-only">
+            Your name
+          </label>
           <input
+            id={`rsvp-name-${eventId}`}
             type="text"
+            name="name"
+            autoComplete="name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value)
+              setError('')
+            }}
+            aria-invalid={error !== ''}
+            aria-describedby={error !== '' ? `rsvp-error-${eventId}` : undefined}
             placeholder="your name"
-            className="flex-1 bg-t-surface/5 border border-t-surface/15 px-3 py-2 text-t-surface placeholder:text-t-surface/40 font-mono text-sm focus:border-t-accent focus:outline-none transition-colors"
+            className="w-full min-w-0 border border-t-surface/15 bg-t-surface/5 px-3 py-2 font-mono text-sm text-t-surface transition-colors placeholder:text-t-surface/40 focus:border-t-accent focus:outline-none sm:flex-1"
           />
           <button
             type="submit"
-            disabled={submitting || !name.trim()}
-            className="font-mono text-[0.72rem] font-semibold lowercase tracking-[0.04em] bg-t-accent text-t-surface px-5 py-2 hover:bg-t-surface hover:text-t-dark transition-all duration-200 disabled:opacity-50 shrink-0"
+            disabled={submitting || name.trim() === ''}
+            className="w-full shrink-0 bg-t-accent px-5 py-2 font-mono text-[0.72rem] font-semibold tracking-[0.04em] text-t-surface lowercase transition-all duration-200 hover:bg-t-surface hover:text-t-dark disabled:opacity-50 sm:w-auto"
           >
-            {submitting ? "..." : "i'm going"}
+            {submitting ? '...' : "i'm going"}
           </button>
         </form>
       ) : (
-        <div className="border border-green-500/20 bg-green-500/5 p-3 mb-4">
+        <div role="status" className="mb-4 border border-green-500/20 bg-green-500/5 p-3">
           <p className="font-mono text-[0.72rem] text-green-400">
-            you're on the list. see you there.
+            you&apos;re on the list. see you there.
           </p>
         </div>
       )}
 
-      {error && (
-        <p className="font-mono text-[0.65rem] text-t-accent-alt mb-3">{error}</p>
+      {error !== '' && (
+        <p
+          id={`rsvp-error-${eventId}`}
+          role="alert"
+          className="mb-3 font-mono text-[0.65rem] text-t-accent-alt"
+        >
+          {error}
+        </p>
       )}
 
       {/* Attendee list */}
@@ -92,7 +116,7 @@ export default function EventRsvp({ eventId, initialRsvps }: Props) {
           {rsvps.map((rsvp) => (
             <span
               key={rsvp.id}
-              className="font-mono text-[0.6rem] text-t-surface/70 border border-t-surface/15 px-2 py-1"
+              className="border border-t-surface/15 px-2 py-1 font-mono text-[0.6rem] text-t-surface/70"
             >
               {rsvp.name}
             </span>
@@ -100,5 +124,5 @@ export default function EventRsvp({ eventId, initialRsvps }: Props) {
         </div>
       )}
     </div>
-  );
+  )
 }

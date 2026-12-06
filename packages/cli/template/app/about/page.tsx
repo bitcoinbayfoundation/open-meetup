@@ -1,127 +1,188 @@
-import Link from "next/link";
-import fs from "fs";
-import path from "path";
-import NewsletterForm from "./newsletter-form";
-import { genMetadata } from "@/lib/og";
-import config from "@/site.config";
-import { faqs as allFaqs } from "@/lib/content";
+import Link from 'next/link'
+import fs from 'fs'
+import path from 'path'
+import { serializeJsonLd } from '@/lib/json-ld'
+import NewsletterForm from '../newsletter-form'
+import { genMetadata } from '@/lib/og'
+import config from '@/site.config'
+import { faqs as allFaqs } from '@/lib/content'
+import { isPageEnabled } from '@/lib/feature-pages'
 
 export const metadata = genMetadata({
-  path: "/about",
+  path: '/about',
   title: `About ${config.org.name} — ${config.location.city}'s Bitcoin & Blockchain Nonprofit`,
-  image: "/og/about.png",
-  description:
-    `Founded in ${config.org.foundedDate}, ${config.org.name} is a ${config.location.city}-based ${config.legal.nonprofitStatus} nonprofit building the Bitcoin community through monthly meetups, education workshops, and events across ${config.location.city}, ${config.location.state}.`,
-});
+  description: `Founded in ${config.org.foundedDate}, ${config.org.name} is a ${config.location.city}-based ${config.legal.nonprofitStatus} nonprofit building the Bitcoin community through meetups, education workshops, and events across ${config.location.city}, ${config.location.state}.`,
+})
 
-const aboutPath = path.join(process.cwd(), "content/about.md");
-const aboutContent = fs.existsSync(aboutPath) ? fs.readFileSync(aboutPath, "utf-8").trim() : "";
-const paragraphs = aboutContent ? aboutContent.split("\n\n").filter(Boolean) : [];
+const aboutPath = path.join(process.cwd(), 'content/about.md')
+const aboutContent = fs.existsSync(aboutPath) ? fs.readFileSync(aboutPath, 'utf-8').trim() : ''
+const paragraphs = aboutContent.split('\n\n').filter(Boolean)
 
 const facts = [
-  { label: "Founded", value: config.org.foundedDate },
-  { label: "Status", value: `${config.legal.nonprofitStatus} Nonprofit` },
-  { label: "Location", value: `${config.location.city}, ${config.location.state}` },
-  { label: "Events per month", value: "5+" },
-  { label: "Monthly attendees", value: "100+" },
-  { label: "EIN", value: config.legal.ein },
-];
+  { label: 'Founded', value: config.org.foundedDate },
+  { label: 'Status', value: `${config.legal.nonprofitStatus} Nonprofit` },
+  { label: 'Location', value: `${config.location.city}, ${config.location.state}` },
+  { label: 'EIN', value: config.legal.ein },
+]
 
-const aboutFaqs = allFaqs.about;
+const aboutFaqs = allFaqs.about
 
 const aboutFaqJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
   mainEntity: aboutFaqs.map((faq) => ({
-    "@type": "Question",
+    '@type': 'Question',
     name: faq.question,
     acceptedAnswer: {
-      "@type": "Answer",
+      '@type': 'Answer',
       text: faq.answer,
     },
   })),
-};
+}
 
 const aboutJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "AboutPage",
+  '@context': 'https://schema.org',
+  '@type': 'AboutPage',
   name: `About ${config.org.name}`,
-  description:
-    `${config.org.name} is a ${config.legal.nonprofitStatus} nonprofit based in ${config.location.city}, ${config.location.state}. Founded in ${config.org.foundedDate}, it is the largest Bitcoin community in the ${config.location.areaDescription}, hosting 5+ events per month with over 100 monthly attendees.`,
+  description: config.org.description,
   mainEntity: {
-    "@type": "Organization",
+    '@type': 'Organization',
     name: config.org.name,
     url: config.url,
     foundingDate: config.org.foundedDate,
     areaServed: `${config.location.city}, ${config.location.state}`,
-    numberOfEmployees: { "@type": "QuantitativeValue", value: "Volunteer-run" },
     knowsAbout: [
-      "Bitcoin",
-      "Cryptocurrency",
-      "Blockchain Technology",
-      "Lightning Network",
-      "Sound Money",
-      "Self-Custody",
-      "Bitcoin Education",
+      'Bitcoin',
+      'Blockchain Technology',
+      'Lightning Network',
+      'Sound Money',
+      'Self-Custody',
+      'Bitcoin Education',
     ],
   },
-};
+}
+
+function Story() {
+  if (paragraphs.length === 0) {
+    return (
+      <div className="border border-t-accent/30 bg-t-accent/5 p-8">
+        <p className="mb-2 font-mono text-[0.85rem] text-t-accent">content needed</p>
+        <p className="font-sans text-[0.95rem] leading-relaxed text-t-surface/60">
+          Add your story to{' '}
+          <code className="bg-t-surface/5 px-1.5 py-0.5 font-mono text-[0.85rem] text-t-accent">
+            content/about.md
+          </code>{' '}
+          to populate this page.
+        </p>
+      </div>
+    )
+  }
+  return paragraphs.map((text) => (
+    <div key={text} className="border-l-2 border-t-accent/40 pl-6">
+      <p className="font-sans text-[clamp(0.95rem,1.2vw,1.1rem)] leading-[1.8] text-t-surface/70">
+        {text}
+      </p>
+    </div>
+  ))
+}
+
+function Faq() {
+  if (aboutFaqs.length === 0) return null
+
+  return (
+    <div className="mt-20 border-t border-t-surface/10 pt-12">
+      <p className="mb-6 font-mono text-[0.65rem] text-t-surface/50">
+        <span className="text-t-accent">$</span> cat /about/faq.json
+      </p>
+      <h2 className="mb-10 font-mono text-[clamp(1.8rem,4vw,3rem)] leading-[0.9] font-bold tracking-[-0.02em] text-t-surface lowercase">
+        frequently asked<span className="text-t-accent">.</span>
+      </h2>
+      <div className="max-w-[72ch] space-y-4">
+        {aboutFaqs.map((faq) => (
+          <details key={faq.question} className="group border border-t-surface/10 bg-t-surface/5">
+            <summary className="flex cursor-pointer list-none items-center justify-between p-5 font-mono text-[0.85rem] text-t-surface/80 transition-colors hover:text-t-accent">
+              <span>{faq.question}</span>
+              <span className="ml-4 shrink-0 text-lg text-t-accent transition-transform group-open:rotate-45">
+                +
+              </span>
+            </summary>
+            <div className="border-t border-t-surface/10 px-5 pt-4 pb-5 text-[0.85rem] leading-[1.8] text-t-surface/60">
+              {faq.answer}
+            </div>
+          </details>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SupportCta() {
+  if (!isPageEnabled('/donate')) return null
+
+  return (
+    <div className="mt-20 border-t border-t-surface/10 pt-12">
+      <p className="mb-6 font-mono text-[0.65rem] text-t-surface/50">
+        <span className="text-t-accent">$</span> ./support-the-mission.sh
+      </p>
+      <h2 className="mb-6 font-mono text-[clamp(1.8rem,4vw,3rem)] leading-[0.9] font-bold tracking-[-0.02em] text-t-surface lowercase">
+        help us <span className="text-t-accent">build.</span>
+      </h2>
+      <p className="mb-8 max-w-[44ch] font-sans text-[clamp(0.92rem,1.1vw,1.05rem)] leading-[1.7] text-t-surface/60">
+        Every donation fuels education, community events, and sound money advocacy across{' '}
+        {config.location.city}.
+      </p>
+      <Link
+        href="/donate"
+        className="inline-block bg-t-accent px-10 py-4 font-mono text-[0.78rem] font-semibold tracking-[0.06em] text-t-surface lowercase transition-all duration-200 hover:bg-t-surface hover:text-t-dark"
+      >
+        &rarr; donate now
+      </Link>
+    </div>
+  )
+}
 
 export default function AboutPage() {
   return (
-    <main className="bg-t-dark min-h-screen scanlines">
+    <main className="scanlines min-h-screen bg-t-dark">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(aboutJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(aboutJsonLd) }}
       />
       {aboutFaqs.length > 0 && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(aboutFaqJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(aboutFaqJsonLd) }}
         />
       )}
-      <div className="mx-auto max-w-[1400px] px-6 lg:px-12 pt-32 lg:pt-44 pb-24 lg:pb-36">
+      <div className="mx-auto max-w-[1400px] px-6 pt-32 pb-24 lg:px-12 lg:pt-44 lg:pb-36">
         {/* Terminal prompt */}
-        <div className="font-mono text-[0.65rem] text-t-surface/50 mb-6 flex items-center gap-2">
+        <div className="mb-6 flex items-center gap-2 font-mono text-[0.65rem] text-t-surface/50">
           <span className="text-t-accent">$</span>
           <span className="text-t-surface/70">cat /about/our-story.txt</span>
         </div>
 
         {/* Heading */}
-        <h1 className="font-mono font-bold lowercase leading-[0.88] tracking-[-0.03em] text-t-surface text-[clamp(3rem,8vw,7rem)] mb-16">
-          our story<span className="text-t-accent glow">.</span>
+        <h1 className="mb-16 font-mono text-[clamp(3rem,8vw,7rem)] leading-[0.88] font-bold tracking-[-0.03em] text-t-surface lowercase">
+          our story<span className="glow text-t-accent">.</span>
         </h1>
 
         {/* Body paragraphs */}
         <div className="max-w-[72ch] space-y-8">
-          {paragraphs.length > 0 ? paragraphs.map((text, i) => (
-            <div key={i} className="border-l-2 border-t-accent/40 pl-6">
-              <p className="font-sans text-[clamp(0.95rem,1.2vw,1.1rem)] leading-[1.8] text-t-surface/70">
-                {text}
-              </p>
-            </div>
-          )) : (
-            <div className="border border-t-accent/30 bg-t-accent/5 p-8">
-              <p className="font-mono text-[0.85rem] text-t-accent mb-2">content needed</p>
-              <p className="font-sans text-[0.95rem] text-t-surface/60 leading-relaxed">
-                Add your story to <code className="font-mono text-t-accent bg-t-surface/5 px-1.5 py-0.5 text-[0.85rem]">content/about.md</code> to populate this page.
-              </p>
-            </div>
-          )}
+          <Story />
         </div>
 
         {/* Quick facts */}
-        <div className="max-w-[72ch] mt-16 border border-t-surface/10 bg-t-surface/5 p-6 lg:p-8">
-          <h2 className="font-mono text-[0.65rem] uppercase tracking-[0.2em] text-t-accent mb-6">
+        <div className="mt-16 max-w-[72ch] border border-t-surface/10 bg-t-surface/5 p-6 lg:p-8">
+          <h2 className="mb-6 font-mono text-[0.65rem] tracking-[0.2em] text-t-accent uppercase">
             quick facts
           </h2>
-          <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-4">
+          <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
             {facts.map((f) => (
               <div key={f.label}>
-                <dt className="font-mono text-[0.6rem] uppercase tracking-[0.15em] text-t-surface/40">
+                <dt className="font-mono text-[0.6rem] tracking-[0.15em] text-t-surface/40 uppercase">
                   {f.label}
                 </dt>
-                <dd className="font-mono text-[0.85rem] text-t-surface font-semibold mt-1">
+                <dd className="mt-1 font-mono text-[0.85rem] font-semibold text-t-surface">
                   {f.value}
                 </dd>
               </div>
@@ -130,58 +191,16 @@ export default function AboutPage() {
         </div>
 
         {/* Newsletter */}
-        <NewsletterForm />
+        <NewsletterForm
+          formLocation="about"
+          askName
+          promise="Get updates on upcoming events, workshops, and community news."
+        />
 
-        {/* FAQ */}
-        {aboutFaqs.length > 0 && (
-          <div className="mt-20 border-t border-t-surface/10 pt-12">
-            <p className="font-mono text-[0.65rem] text-t-surface/50 mb-6">
-              <span className="text-t-accent">$</span> cat /about/faq.json
-            </p>
-            <h2 className="font-mono font-bold lowercase leading-[0.9] tracking-[-0.02em] text-t-surface text-[clamp(1.8rem,4vw,3rem)] mb-10">
-              frequently asked<span className="text-t-accent">.</span>
-            </h2>
-            <div className="space-y-4 max-w-[72ch]">
-              {aboutFaqs.map((faq) => (
-                <details
-                  key={faq.question}
-                  className="border border-t-surface/10 bg-t-surface/5 group"
-                >
-                  <summary className="cursor-pointer p-5 font-mono text-[0.85rem] text-t-surface/80 hover:text-t-accent transition-colors list-none flex items-center justify-between">
-                    <span>{faq.question}</span>
-                    <span className="text-t-accent ml-4 group-open:rotate-45 transition-transform text-lg shrink-0">
-                      +
-                    </span>
-                  </summary>
-                  <div className="px-5 pb-5 text-t-surface/60 text-[0.85rem] leading-[1.8] border-t border-t-surface/10 pt-4">
-                    {faq.answer}
-                  </div>
-                </details>
-              ))}
-            </div>
-          </div>
-        )}
+        <Faq />
 
-        {/* CTA */}
-        <div className="mt-20 border-t border-t-surface/10 pt-12">
-          <p className="font-mono text-[0.65rem] text-t-surface/50 mb-6">
-            <span className="text-t-accent">$</span> ./support-the-mission.sh
-          </p>
-          <h2 className="font-mono font-bold lowercase leading-[0.9] tracking-[-0.02em] text-t-surface text-[clamp(1.8rem,4vw,3rem)] mb-6">
-            help us <span className="text-t-accent">build.</span>
-          </h2>
-          <p className="font-sans text-[clamp(0.92rem,1.1vw,1.05rem)] leading-[1.7] text-t-surface/60 max-w-[44ch] mb-8">
-            Every donation fuels education, community events, and sound money
-            advocacy across {config.location.city}.
-          </p>
-          <Link
-            href="/donate"
-            className="inline-block font-mono text-[0.78rem] font-semibold lowercase tracking-[0.06em] bg-t-accent text-t-surface px-10 py-4 hover:bg-t-surface hover:text-t-dark transition-all duration-200"
-          >
-            &rarr; donate now
-          </Link>
-        </div>
+        <SupportCta />
       </div>
     </main>
-  );
+  )
 }

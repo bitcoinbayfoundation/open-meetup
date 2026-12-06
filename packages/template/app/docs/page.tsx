@@ -1,32 +1,50 @@
-import fs from "fs";
-import path from "path";
-import DocsClient from "./docs-client";
+import fs from 'node:fs'
+import path from 'node:path'
+import DocsClient, { type DocGroup } from './docs-client'
 
-interface DocTab {
-  slug: string;
-  title: string;
-  content: string;
+function loadDoc(slug: string, title: string) {
+  const filePath = path.join(process.cwd(), 'content/docs', `${slug}.md`)
+  const content = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : ''
+  return { slug, title, content }
 }
 
-function loadDoc(filename: string, title: string): DocTab {
-  const filePath = path.join(process.cwd(), "content/docs", filename);
-  const content = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf-8") : "";
-  return { slug: filename.replace(".md", ""), title, content };
-}
+/** Every guide, in display order. The doctor and admin pages link here with ?tab=<slug>. */
+const GROUPS: DocGroup[] = [
+  {
+    label: null,
+    tabs: [
+      loadDoc('getting-started', 'Getting Started'),
+      loadDoc('content-guide', 'Content'),
+      loadDoc('customization', 'Customization'),
+      loadDoc('config-reference', 'Config Reference'),
+    ],
+  },
+  {
+    label: 'integrations',
+    tabs: [
+      loadDoc('vercel', 'Vercel'),
+      loadDoc('resend', 'Resend'),
+      loadDoc('telegram', 'Notifications'),
+      loadDoc('meetup', 'Meetup'),
+      loadDoc('google-maps', 'Google Maps'),
+      loadDoc('analytics', 'Analytics'),
+    ],
+  },
+  {
+    label: 'payments',
+    tabs: [
+      loadDoc('zaprite', 'Zaprite'),
+      loadDoc('store', 'Store'),
+      loadDoc('lightning', 'Lightning'),
+      loadDoc('square', 'Square'),
+    ],
+  },
+  { label: 'programs', tabs: [loadDoc('portal', 'Get Involved')] },
+]
 
-export default function DocsPage() {
-  const tabs: DocTab[] = [
-    loadDoc("getting-started.md", "Getting Started"),
-    loadDoc("vercel.md", "Vercel"),
-    loadDoc("resend.md", "Resend"),
-    loadDoc("zaprite.md", "Zaprite"),
-    loadDoc("meetup.md", "Meetup"),
-    loadDoc("telegram.md", "Telegram"),
-    loadDoc("google-maps.md", "Google Maps"),
-    loadDoc("content-guide.md", "Content"),
-    loadDoc("customization.md", "Customization"),
-    loadDoc("config-reference.md", "Config Reference"),
-  ];
-
-  return <DocsClient tabs={tabs} />;
+export default async function DocsPage({ searchParams }: PageProps<'/docs'>) {
+  const { tab } = await searchParams
+  const slugs = GROUPS.flatMap((g) => g.tabs.map((t) => t.slug))
+  const initialSlug = typeof tab === 'string' && slugs.includes(tab) ? tab : slugs[0]
+  return <DocsClient groups={GROUPS} initialSlug={initialSlug} />
 }

@@ -1,164 +1,154 @@
-import { pool, isDbConfigured } from "./db";
+import { authorName } from './author'
+import { isDbConfigured, pool } from './db'
+import { log } from './logger'
+import { patched } from './patch'
+import { inSequence } from './sequence'
+import { slugify, uniqueSlug } from './slug'
+import { hasText } from './text'
+
+const logger = log('posts')
 
 export interface Tag {
-  id: string;
-  name: string;
-  slug: string;
+  id: string
+  name: string
+  slug: string
 }
 
 export interface Post {
-  id: string;
-  title: string;
-  slug: string;
-  body: string;
-  excerpt: string | null;
-  author_id: string;
-  author_name: string;
-  featured_image: string | null;
-  featured: boolean;
-  status: "draft" | "published";
-  published_at: string | null;
-  meta_title: string | null;
-  meta_description: string | null;
-  og_image: string | null;
-  tags: Tag[];
-  created_at: string;
-  updated_at: string;
-}
-
-export function slugify(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
+  id: string
+  title: string
+  slug: string
+  body: string
+  excerpt: string | null
+  author_id: string
+  author_name: string
+  featured_image: string | null
+  featured: boolean
+  status: 'draft' | 'published'
+  published_at: string | null
+  meta_title: string | null
+  meta_description: string | null
+  og_image: string | null
+  tags: Tag[]
+  created_at: string
+  updated_at: string
 }
 
 export function readingTime(body: string): number {
-  const words = body.trim().split(/\s+/).length;
-  return Math.max(1, Math.round(words / 200));
+  const words = body.trim().split(/\s+/).length
+  return Math.max(1, Math.round(words / 200))
 }
 
-async function uniqueSlug(
-  table: string,
-  title: string,
-  excludeId?: string,
-): Promise<string> {
-  const base = slugify(title);
-  let slug = base;
-  let i = 2;
+/** A posts row joined with its author's name, before its tags are read. */
+type PostRow = Omit<Post, 'tags'>
 
-  while (true) {
-    const { rows } = await pool.query(
-      excludeId
-        ? `SELECT id FROM ${table} WHERE slug = $1 AND id != $2`
-        : `SELECT id FROM ${table} WHERE slug = $1`,
-      excludeId ? [slug, excludeId] : [slug],
-    );
-    if (rows.length === 0) return slug;
-    slug = `${base}-${i++}`;
-  }
-}
+/** A posts row as INSERT/UPDATE ... RETURNING * gives it. */
+type InsertedPost = Omit<Post, 'tags' | 'author_name'>
 
-async function attachTags(posts: Post[]): Promise<Post[]> {
-  if (posts.length === 0) return posts;
-  const ids = posts.map((p) => p.id);
-  const { rows } = await pool.query(
+async function attachTags(posts: PostRow[]): Promise<Post[]> {
+  if (posts.length === 0) return []
+  const ids = posts.map((p) => p.id)
+  const { rows } = await pool.query<Tag & { post_id: string }>(
     `SELECT pt.post_id, t.id, t.name, t.slug
      FROM post_tags pt
      JOIN tags t ON t.id = pt.tag_id
      WHERE pt.post_id = ANY($1)`,
     [ids],
-  );
-  const tagMap = new Map<string, Tag[]>();
+  )
+  const tagMap = new Map<string, Tag[]>()
   for (const row of rows) {
-    const list = tagMap.get(row.post_id) ?? [];
-    list.push({ id: row.id, name: row.name, slug: row.slug });
-    tagMap.set(row.post_id, list);
+    const list = tagMap.get(row.post_id) ?? []
+    list.push({ id: row.id, name: row.name, slug: row.slug })
+    tagMap.set(row.post_id, list)
   }
-  return posts.map((p) => ({ ...p, tags: tagMap.get(p.id) ?? [] }));
+  return posts.map((p) => ({ ...p, tags: tagMap.get(p.id) ?? [] }))
 }
 
 export async function getPublishedPosts(tag?: string): Promise<Post[]> {
-  if (!isDbConfigured) return [];
+  if (!isDbConfigured) return []
   let query = `
     SELECT p.*, u.name AS author_name
     FROM posts p
     JOIN "user" u ON u.id = p.author_id
     WHERE p.status = 'published'
       AND (p.published_at IS NULL OR p.published_at <= now())
-  `;
-  const params: string[] = [];
+  `
+  const params: string[] = []
 
-  if (tag) {
-    params.push(tag);
+  if (hasText(tag)) {
+    params.push(tag)
     query += `
       AND EXISTS (
         SELECT 1 FROM post_tags pt
         JOIN tags t ON t.id = pt.tag_id
         WHERE pt.post_id = p.id AND t.slug = $1
       )
-    `;
+    `
   }
 
-  query += ` ORDER BY p.featured DESC, p.created_at DESC`;
+  query += ` ORDER BY p.featured DESC, p.created_at DESC`
 
-  const { rows } = await pool.query(query, params);
-  return attachTags(rows.map((r) => ({ ...r, tags: [] })));
+  const { rows } = await pool.query<PostRow>(query, params)
+  return attachTags(rows)
 }
 
 export async function getPostBySlug(slug: string): Promise<Post | null> {
-  const { rows } = await pool.query(
+  if (!isDbConfigured) return null
+  const { rows } = await pool.query<PostRow>(
     `SELECT p.*, u.name AS author_name
      FROM posts p
      JOIN "user" u ON u.id = p.author_id
      WHERE p.slug = $1 AND p.status = 'published'
        AND (p.published_at IS NULL OR p.published_at <= now())`,
     [slug],
-  );
-  if (rows.length === 0) return null;
-  const [post] = await attachTags([{ ...rows[0], tags: [] }]);
-  return post;
+  )
+  const row = rows.at(0)
+  if (!row) return null
+  const [post] = await attachTags([row])
+  return post
 }
 
 export async function getAllPostsAdmin(): Promise<Post[]> {
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<PostRow>(
     `SELECT p.*, u.name AS author_name
      FROM posts p
      JOIN "user" u ON u.id = p.author_id
      ORDER BY p.created_at DESC`,
-  );
-  return attachTags(rows.map((r) => ({ ...r, tags: [] })));
+  )
+  return attachTags(rows)
 }
 
 export async function getPostById(id: string): Promise<Post | null> {
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<PostRow>(
     `SELECT p.*, u.name AS author_name
      FROM posts p
      JOIN "user" u ON u.id = p.author_id
      WHERE p.id = $1`,
     [id],
-  );
-  if (rows.length === 0) return null;
-  const [post] = await attachTags([{ ...rows[0], tags: [] }]);
-  return post;
+  )
+  const row = rows.at(0)
+  if (!row) return null
+  const [post] = await attachTags([row])
+  return post
 }
 
 export async function createPost(data: {
-  title: string;
-  body: string;
-  author_id: string;
-  excerpt?: string | null;
-  featured_image?: string | null;
-  featured?: boolean;
-  status?: string;
-  published_at?: string | null;
-  meta_title?: string | null;
-  meta_description?: string | null;
-  og_image?: string | null;
-  tags?: string[];
+  title: string
+  body: string
+  author_id: string
+  excerpt?: string | null
+  featured_image?: string | null
+  featured?: boolean
+  status?: string
+  published_at?: string | null
+  meta_title?: string | null
+  meta_description?: string | null
+  og_image?: string | null
+  tags?: string[]
 }): Promise<Post> {
-  const slug = await uniqueSlug("posts", data.title);
-  const { rows } = await pool.query(
+  logger.info('creating post', { title: data.title })
+  const slug = await uniqueSlug('posts', slugify(data.title))
+  const { rows } = await pool.query<InsertedPost>(
     `INSERT INTO posts (title, slug, body, excerpt, author_id, featured_image, featured, status, published_at, meta_title, meta_description, og_image)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING *`,
@@ -170,59 +160,57 @@ export async function createPost(data: {
       data.author_id,
       data.featured_image ?? null,
       data.featured ?? false,
-      data.status ?? "draft",
+      data.status ?? 'draft',
       data.published_at ?? null,
       data.meta_title ?? null,
       data.meta_description ?? null,
       data.og_image ?? null,
     ],
-  );
-  const post = rows[0];
+  )
+  const post = rows[0]
 
-  if (data.tags?.length) {
-    await syncPostTags(post.id, data.tags);
+  if (data.tags !== undefined && data.tags.length > 0) {
+    await syncPostTags(post.id, data.tags)
   }
 
-  const { rows: userRows } = await pool.query(
-    `SELECT name FROM "user" WHERE id = $1`,
-    [post.author_id],
-  );
-
-  const [full] = await attachTags([
-    { ...post, author_name: userRows[0]?.name ?? "", tags: [] },
-  ]);
-  return full;
+  const [full] = await attachTags([{ ...post, author_name: await authorName(post.author_id) }])
+  logger.info('post created', { id: full.id })
+  return full
 }
 
 export async function updatePost(
   id: string,
   data: Partial<{
-    title: string;
-    body: string;
-    excerpt: string | null;
-    featured_image: string | null;
-    featured: boolean;
-    status: string;
-    published_at: string | null;
-    meta_title: string | null;
-    meta_description: string | null;
-    og_image: string | null;
-    tags: string[];
-    author_id: string;
+    title: string
+    body: string
+    excerpt: string | null
+    featured_image: string | null
+    featured: boolean
+    status: string
+    published_at: string | null
+    meta_title: string | null
+    meta_description: string | null
+    og_image: string | null
+    tags: string[]
+    author_id: string
   }>,
 ): Promise<Post | null> {
-  const existing = await getPostById(id);
-  if (!existing) return null;
+  logger.info('updating post', { id })
+  const existing = await getPostById(id)
+  if (!existing) {
+    logger.warn('post not found for update', { id })
+    return null
+  }
 
-  const title = data.title ?? existing.title;
+  const title = data.title ?? existing.title
   const slug =
-    data.title && data.title !== existing.title
-      ? await uniqueSlug("posts", data.title, id)
-      : existing.slug;
+    hasText(data.title) && data.title !== existing.title
+      ? await uniqueSlug('posts', slugify(data.title), id)
+      : existing.slug
 
-  const authorId = data.author_id ?? existing.author_id;
+  const authorId = data.author_id ?? existing.author_id
 
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<InsertedPost>(
     `UPDATE posts
      SET title = $1, slug = $2, body = $3, excerpt = $4, featured_image = $5,
          featured = $6, status = $7, published_at = $8, meta_title = $9,
@@ -233,78 +221,61 @@ export async function updatePost(
       title,
       slug,
       data.body ?? existing.body,
-      data.excerpt !== undefined ? data.excerpt : existing.excerpt,
-      data.featured_image !== undefined
-        ? data.featured_image
-        : existing.featured_image,
-      data.featured !== undefined ? data.featured : existing.featured,
+      patched(data.excerpt, existing.excerpt),
+      patched(data.featured_image, existing.featured_image),
+      patched(data.featured, existing.featured),
       data.status ?? existing.status,
-      data.published_at !== undefined
-        ? data.published_at
-        : existing.published_at,
-      data.meta_title !== undefined ? data.meta_title : existing.meta_title,
-      data.meta_description !== undefined
-        ? data.meta_description
-        : existing.meta_description,
-      data.og_image !== undefined ? data.og_image : existing.og_image,
+      patched(data.published_at, existing.published_at),
+      patched(data.meta_title, existing.meta_title),
+      patched(data.meta_description, existing.meta_description),
+      patched(data.og_image, existing.og_image),
       authorId,
       id,
     ],
-  );
+  )
 
   if (data.tags !== undefined) {
-    await syncPostTags(id, data.tags);
+    await syncPostTags(id, data.tags)
   }
 
   // Resolve the author name for the (possibly changed) author
-  const { rows: userRows } = await pool.query(
-    `SELECT name FROM "user" WHERE id = $1`,
-    [authorId],
-  );
-
-  const [full] = await attachTags([
-    { ...rows[0], author_name: userRows[0]?.name ?? "", tags: [] },
-  ]);
-  return full;
+  const [full] = await attachTags([{ ...rows[0], author_name: await authorName(authorId) }])
+  return full
 }
 
 export async function deletePost(id: string): Promise<void> {
-  await pool.query(`DELETE FROM posts WHERE id = $1`, [id]);
+  logger.info('deleting post', { id })
+  await pool.query(`DELETE FROM posts WHERE id = $1`, [id])
 }
 
 // --- Tags ---
 
-async function syncPostTags(
-  postId: string,
-  tagNames: string[],
-): Promise<void> {
-  await pool.query(`DELETE FROM post_tags WHERE post_id = $1`, [postId]);
+async function syncPostTags(postId: string, tagNames: string[]): Promise<void> {
+  await pool.query(`DELETE FROM post_tags WHERE post_id = $1`, [postId])
 
-  for (const name of tagNames) {
-    const trimmed = name.trim().toLowerCase();
-    if (!trimmed) continue;
-
-    const tagSlug = slugify(trimmed);
-    const { rows } = await pool.query(
+  const names = tagNames.map((name) => name.trim().toLowerCase()).filter((name) => name !== '')
+  await inSequence(names, async (trimmed) => {
+    const tagSlug = slugify(trimmed)
+    const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO tags (name, slug) VALUES ($1, $2)
        ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
        RETURNING id`,
       [trimmed, tagSlug],
-    );
+    )
     await pool.query(
       `INSERT INTO post_tags (post_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [postId, rows[0].id],
-    );
-  }
+    )
+  })
 }
 
 export async function getAllTags(): Promise<Tag[]> {
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<Tag>(
     `SELECT t.*, COUNT(pt.post_id) AS post_count
      FROM tags t
      LEFT JOIN post_tags pt ON pt.tag_id = t.id
      GROUP BY t.id
      ORDER BY t.name`,
-  );
-  return rows;
+  )
+  return rows
 }

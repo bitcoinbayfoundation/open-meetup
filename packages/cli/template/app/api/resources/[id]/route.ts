@@ -1,39 +1,61 @@
-import { auth } from "@/lib/auth";
-import { updateResource, deleteResource } from "@/lib/resources";
-import { headers } from "next/headers";
-import { NextResponse } from "next/server";
+import { requireAdminApi } from '@/lib/require-admin'
+import { updateResource, deleteResource, RESOURCE_CATEGORIES } from '@/lib/resources'
+import { parseBody } from '@/lib/request-body'
+import { z } from 'zod'
+import { log } from '@/lib/logger'
+import { NextResponse } from 'next/server'
 
-export async function PUT(
-  request: Request,
-  ctx: RouteContext<"/api/resources/[id]">,
-) {
-  const session = await auth.api.getSession({ headers: await headers() });
+const logger = log('api/resources/[id]')
+
+/** PUT body: any subset of the fields. */
+const ResourcePatch = z.object({
+  title: z.string().optional(),
+  url: z.string().optional(),
+  category: z.enum(RESOURCE_CATEGORIES).optional(),
+  description: z.string().optional(),
+  author: z.string().nullish(),
+  image: z.string().nullish(),
+  featured: z.boolean().optional(),
+  status: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+})
+
+export async function PUT(request: Request, ctx: RouteContext<'/api/resources/[id]'>) {
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized PUT attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { id } = await ctx.params;
-  const data = await request.json();
+  const { id } = await ctx.params
+  logger.info('PUT entry', { id })
+  const body = await parseBody(request, ResourcePatch)
+  if (!body.ok) {
+    logger.warn('validation error', { id, status: body.response.status })
+    return body.response
+  }
 
-  const resource = await updateResource(id, data);
+  const resource = await updateResource(id, body.data)
   if (!resource) {
-    return NextResponse.json({ error: "Resource not found" }, { status: 404 });
+    logger.warn('resource not found', { id })
+    return NextResponse.json({ error: 'Resource not found' }, { status: 404 })
   }
 
-  return NextResponse.json(resource);
+  logger.info('resource updated', { id })
+  return NextResponse.json(resource)
 }
 
-export async function DELETE(
-  _request: Request,
-  ctx: RouteContext<"/api/resources/[id]">,
-) {
-  const session = await auth.api.getSession({ headers: await headers() });
+export async function DELETE(_request: Request, ctx: RouteContext<'/api/resources/[id]'>) {
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized DELETE attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { id } = await ctx.params;
-  await deleteResource(id);
+  const { id } = await ctx.params
+  logger.info('DELETE entry', { id })
+  await deleteResource(id)
 
-  return NextResponse.json({ ok: true });
+  logger.info('resource deleted', { id })
+  return NextResponse.json({ ok: true })
 }

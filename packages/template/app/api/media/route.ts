@@ -1,65 +1,80 @@
-import { put, del } from "@vercel/blob";
-import { auth } from "@/lib/auth";
-import { getAllMedia, createMedia } from "@/lib/media";
-import { optimizeImage } from "@/lib/optimize-image";
-import { headers } from "next/headers";
-import { NextResponse } from "next/server";
+import { put, del } from '@vercel/blob'
+import { requireAdminApi } from '@/lib/require-admin'
+import { getAllMedia, createMedia } from '@/lib/media'
+import { optimizeImage } from '@/lib/optimize-image'
+import { log } from '@/lib/logger'
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import { parseBody } from '@/lib/request-body'
+import { hasText } from '@/lib/text'
+
+const logger = log('api/media')
+
+const NewMedia = z.object({
+  blobUrl: z.string({ error: 'Missing blobUrl' }).min(1, 'Missing blobUrl'),
+  filename: z.string().nullish(),
+  folder: z.string().nullish(),
+  alt: z.string().nullish(),
+})
 
 export async function GET(request: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized GET attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { searchParams } = new URL(request.url);
-  const folder = searchParams.get("folder") || undefined;
-  const media = await getAllMedia(folder);
+  const { searchParams } = new URL(request.url)
+  const folderParam = searchParams.get('folder')
+  const folder = hasText(folderParam) ? folderParam : undefined
+  logger.info('GET entry', { folder })
+  const media = await getAllMedia(folder)
 
-  return NextResponse.json(media);
+  return NextResponse.json(media)
 }
 
 export async function POST(request: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized POST attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { blobUrl, filename: rawFilename, folder: rawFolder, alt } =
-    await request.json();
-
-  if (!blobUrl || typeof blobUrl !== "string") {
-    return NextResponse.json({ error: "Missing blobUrl" }, { status: 400 });
+  const body = await parseBody(request, NewMedia)
+  if (!body.ok) {
+    logger.warn('validation error: blobUrl missing')
+    return body.response
   }
+  const { blobUrl, filename: rawFilename, folder: rawFolder, alt } = body.data
 
-  const folder = rawFolder || "/";
+  logger.info('POST entry', { filename: rawFilename })
+
+  const folder = hasText(rawFolder) ? rawFolder : '/'
 
   // Fetch the raw file from blob storage
-  const res = await fetch(blobUrl);
+  const res = await fetch(blobUrl)
   if (!res.ok) {
-    return NextResponse.json(
-      { error: "Failed to fetch blob" },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: 'Failed to fetch blob' }, { status: 500 })
   }
 
-  const arrayBuffer = await res.arrayBuffer();
-  const contentType =
-    res.headers.get("content-type") ?? "application/octet-stream";
-  const originalName = rawFilename ?? blobUrl.split("/").pop() ?? "file";
+  const arrayBuffer = await res.arrayBuffer()
+  const contentType = res.headers.get('content-type') ?? 'application/octet-stream'
+  const originalName = rawFilename ?? blobUrl.split('/').pop() ?? 'file'
 
   // Optimize with sharp
-  const file = new File([arrayBuffer], originalName, { type: contentType });
-  const { buffer, filename, mimeType } = await optimizeImage(file);
+  const file = new File([arrayBuffer], originalName, { type: contentType })
+  logger.info('optimizing image', { filename: originalName })
+  const { buffer, filename, mimeType } = await optimizeImage(file)
 
   // Upload optimized version
-  const blobPath = `media${folder === "/" ? "" : `/${folder}`}/${Date.now()}-${filename}`;
+  const blobPath = `media${folder === '/' ? '' : `/${folder}`}/${Date.now()}-${filename}`
   const optimized = await put(blobPath, buffer, {
-    access: "public",
+    access: 'public',
     contentType: mimeType,
-  });
+  })
 
   // Delete the original unoptimized blob
-  await del(blobUrl);
+  await del(blobUrl)
 
   const media = await createMedia({
     filename,
@@ -69,7 +84,8 @@ export async function POST(request: Request) {
     size: buffer.byteLength,
     folder,
     uploaded_by: session.user.id,
-  });
+  })
 
-  return NextResponse.json(media, { status: 201 });
+  logger.info('media uploaded', { mediaId: media.id, filename, size: buffer.byteLength })
+  return NextResponse.json(media, { status: 201 })
 }

@@ -1,92 +1,163 @@
-"use client";
+'use client'
 
-import { useState, type FormEvent } from "react";
-import config from "@/site.config";
+import { useState, type ReactNode, type SubmitEvent } from 'react'
+import { z } from 'zod'
+import { gaEvent } from '@/lib/gtag'
+import { readApiError, readJson } from '@/lib/json'
+import { hasText } from '@/lib/text'
+import config from '@/site.config'
+
+type Status = 'idle' | 'loading' | 'success' | 'error'
+
+const FALLBACK_ERROR = 'Something went wrong. Please try again.'
+const INPUT_CLASS =
+  'border border-t-surface/15 bg-t-surface/5 px-4 py-3 font-mono text-sm text-t-surface transition-colors placeholder:text-t-surface/40 focus:border-t-accent focus:outline-none'
+
+const ContactResult = z.object({ newsletterSubscribed: z.boolean().optional() })
+
+async function sendMessage(body: {
+  name: string
+  email: string
+  message: string
+  website: string
+}) {
+  const res = await fetch('/api/contact', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const error = await readApiError(res, FALLBACK_ERROR)
+    throw new Error(hasText(error) ? error : FALLBACK_ERROR)
+  }
+  return readJson(res, ContactResult)
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="font-mono text-xs tracking-widest text-t-surface/80 uppercase">
+        {label}
+      </label>
+      {children}
+    </div>
+  )
+}
+
+function Notices({
+  status,
+  newsletterSubscribed,
+  errorMessage,
+}: {
+  status: Status
+  newsletterSubscribed: boolean
+  errorMessage: string
+}) {
+  return (
+    <>
+      {/* Success message */}
+      {status === 'success' && (
+        <div className="mb-8 border border-green-500/40 bg-green-500/10 p-4">
+          <p className="font-mono text-sm text-green-400">
+            Message sent successfully. We&apos;ll be in touch soon.
+          </p>
+          {!newsletterSubscribed && (
+            <p className="mt-2 font-mono text-sm text-t-surface/70" role="status">
+              Newsletter signup failed. You can try subscribing again using the form at the bottom
+              of this page.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Error message */}
+      {status === 'error' && (
+        <div className="mb-8 border border-t-accent-alt/40 bg-t-accent-alt/10 p-4">
+          <p className="font-mono text-sm text-t-accent-alt">{errorMessage}</p>
+        </div>
+      )}
+    </>
+  )
+}
+
+function Intro() {
+  return (
+    <>
+      {/* Terminal prompt */}
+      <div className="mb-6 flex items-center gap-2 font-mono text-[0.65rem] text-t-surface/50">
+        <span className="text-t-accent">$</span>
+        <span className="text-t-surface/70">./contact.sh</span>
+      </div>
+
+      {/* Heading */}
+      <h1 className="mb-6 font-mono text-[clamp(3rem,8vw,7rem)] leading-[0.88] font-bold tracking-[-0.03em] text-t-surface lowercase">
+        contact<span className="glow text-t-accent">.</span>
+      </h1>
+
+      {/* Description */}
+      <p className="mb-12 text-lg leading-relaxed text-t-surface/60">
+        Have a question or want to learn more about {config.org.name}? We&apos;d love to hear from
+        you.
+      </p>
+    </>
+  )
+}
 
 export default function ContactPage() {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
-  const [status, setStatus] = useState<
-    "idle" | "loading" | "success" | "error"
-  >("idle");
-  const [errorMessage, setErrorMessage] = useState("");
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [message, setMessage] = useState('')
+  const [status, setStatus] = useState<Status>('idle')
+  const [newsletterSubscribed, setNewsletterSubscribed] = useState(true)
+  const [errorMessage, setErrorMessage] = useState('')
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setStatus("loading");
-    setErrorMessage("");
+  async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setStatus('loading')
+    setErrorMessage('')
+
+    const formData = new FormData(e.currentTarget)
+    const website = formData.get('website')
+    const honeypot = typeof website === 'string' ? website : ''
 
     try {
-      const res = await fetch("/api/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, message }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error || "Something went wrong. Please try again.");
-      }
-
-      setStatus("success");
-      setName("");
-      setEmail("");
-      setMessage("");
+      const data = await sendMessage({ name, email, message, website: honeypot })
+      setNewsletterSubscribed(data.newsletterSubscribed !== false)
+      setStatus('success')
+      // The API answers honeypot-filling bots with a fake success.
+      if (honeypot === '') gaEvent('contact_submit')
+      setName('')
+      setEmail('')
+      setMessage('')
     } catch (err) {
-      setStatus("error");
-      setErrorMessage(
-        err instanceof Error ? err.message : "Something went wrong. Please try again."
-      );
+      setStatus('error')
+      setErrorMessage(err instanceof Error ? err.message : FALLBACK_ERROR)
     }
   }
 
   return (
-    <main className="min-h-screen bg-t-dark px-6 lg:px-12 pt-32 lg:pt-44 pb-24 flex flex-col items-center">
+    <main className="flex min-h-screen flex-col items-center bg-t-dark px-6 pt-32 pb-24 lg:px-12 lg:pt-44">
       <div className="w-full max-w-[600px]">
-        {/* Terminal prompt */}
-        <div className="font-mono text-[0.65rem] text-t-surface/50 mb-6 flex items-center gap-2">
-          <span className="text-t-accent">$</span>
-          <span className="text-t-surface/70">./contact.sh</span>
-        </div>
+        <Intro />
 
-        {/* Heading */}
-        <h1 className="font-mono font-bold lowercase leading-[0.88] tracking-[-0.03em] text-t-surface text-[clamp(3rem,8vw,7rem)] mb-6">
-          contact<span className="text-t-accent glow">.</span>
-        </h1>
-
-        {/* Description */}
-        <p className="text-t-surface/60 text-lg mb-12 leading-relaxed">
-          Have a question or want to learn more about {config.org.name}?
-          We&apos;d love to hear from you.
-        </p>
-
-        {/* Success message */}
-        {status === "success" && (
-          <div className="border border-green-500/40 bg-green-500/10 p-4 mb-8">
-            <p className="font-mono text-green-400 text-sm">
-              Message sent successfully. We&apos;ll be in touch soon.
-            </p>
-          </div>
-        )}
-
-        {/* Error message */}
-        {status === "error" && (
-          <div className="border border-t-accent-alt/40 bg-t-accent-alt/10 p-4 mb-8">
-            <p className="font-mono text-t-accent-alt text-sm">{errorMessage}</p>
-          </div>
-        )}
+        <Notices
+          status={status}
+          newsletterSubscribed={newsletterSubscribed}
+          errorMessage={errorMessage}
+        />
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="flex flex-col gap-6">
-          {/* Name */}
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor="name"
-              className="font-mono text-xs uppercase tracking-widest text-t-surface/80"
-            >
-              Name
-            </label>
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-6">
+          {/* Honeypot field — hidden from humans, filled by bots */}
+          <input
+            type="text"
+            name="website"
+            autoComplete="off"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="pointer-events-none absolute size-0 overflow-hidden opacity-0"
+          />
+          <Field id="name" label="Name">
             <input
               id="name"
               type="text"
@@ -94,18 +165,11 @@ export default function ContactPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Your full name"
-              className="bg-t-surface/5 border border-t-surface/15 px-4 py-3 text-t-surface placeholder:text-t-surface/40 font-mono text-sm focus:border-t-accent focus:outline-none transition-colors"
+              className={INPUT_CLASS}
             />
-          </div>
+          </Field>
 
-          {/* Email */}
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor="email"
-              className="font-mono text-xs uppercase tracking-widest text-t-surface/80"
-            >
-              Email
-            </label>
+          <Field id="email" label="Email">
             <input
               id="email"
               type="email"
@@ -113,18 +177,11 @@ export default function ContactPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="your.email@example.com"
-              className="bg-t-surface/5 border border-t-surface/15 px-4 py-3 text-t-surface placeholder:text-t-surface/40 font-mono text-sm focus:border-t-accent focus:outline-none transition-colors"
+              className={INPUT_CLASS}
             />
-          </div>
+          </Field>
 
-          {/* Message */}
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor="message"
-              className="font-mono text-xs uppercase tracking-widest text-t-surface/80"
-            >
-              Message
-            </label>
+          <Field id="message" label="Message">
             <textarea
               id="message"
               required
@@ -132,25 +189,25 @@ export default function ContactPage() {
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Tell us what's on your mind..."
-              className="bg-t-surface/5 border border-t-surface/15 px-4 py-3 text-t-surface placeholder:text-t-surface/40 font-mono text-sm focus:border-t-accent focus:outline-none transition-colors resize-none"
+              className={`resize-none ${INPUT_CLASS}`}
             />
-          </div>
+          </Field>
 
           {/* Submit */}
           <button
             type="submit"
-            disabled={status === "loading"}
-            className="bg-t-accent text-t-surface font-mono text-sm uppercase tracking-widest py-3 px-6 hover:bg-t-accent/90 transition-colors disabled:opacity-60 disabled:cursor-not-allowed mt-2"
+            disabled={status === 'loading'}
+            className="mt-2 bg-t-accent px-6 py-3 font-mono text-sm tracking-widest text-t-surface uppercase transition-colors hover:bg-t-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {status === "loading" ? "sending..." : "send message"}
+            {status === 'loading' ? 'sending...' : 'send message'}
           </button>
 
           {/* Newsletter note */}
-          <p className="text-t-surface/60 text-xs font-mono">
+          <p className="font-mono text-xs text-t-surface/60">
             By submitting this form, you&apos;ll be added to our newsletter.
           </p>
         </form>
       </div>
     </main>
-  );
+  )
 }
