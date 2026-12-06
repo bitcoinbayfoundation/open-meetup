@@ -1,30 +1,32 @@
 # Customization
 
+Most of the look of your site comes from `site.config.ts` and a few files in `public/`. Change them, push, and the next deploy picks them up.
+
 ## Theme Colors
 
-Colors are defined in `site.config.ts → theme.colors` and injected as CSS custom properties at build time.
+Colors live in `site.config.ts` → `theme.colors`. The site, the admin panel and every email use them.
 
 ```typescript
 theme: {
   colors: {
     dark: "#111111",      // Main background
-    darkAlt: "#1A1A1A",   // Card backgrounds, secondary surfaces
+    darkAlt: "#1A1A1A",   // Cards, inputs, secondary surfaces
     primary: "#2A2A2A",   // Tertiary dark
     accent: "#F7931A",    // Buttons, links, highlights (bitcoin orange by default)
     accentAlt: "#D4483B", // Errors, warnings, destructive actions
     highlight: "#3B82F6", // Info highlights
     warm: "#FBBF24",      // Warm accent (badges, tags)
-    surface: "#E5E5E5",   // Text color on dark backgrounds
+    surface: "#E5E5E5",   // Text on dark backgrounds
     white: "#FFFFFF",     // Pure white
   },
 }
 ```
 
-Changes to these values take effect on the next build. The entire site's color scheme is driven by these 9 values.
+Use six-digit hex codes. The site is dark by design: keep `dark` and `darkAlt` dark and `surface` light, or text becomes hard to read.
 
 ## Fonts
 
-Fonts are configured in `site.config.ts → theme.fonts`:
+`site.config.ts` → `theme.fonts` names your fonts:
 
 ```typescript
 theme: {
@@ -35,11 +37,36 @@ theme: {
 }
 ```
 
-The site uses Google Fonts. If you change fonts, you'll also need to update the font imports in `app/layout.tsx`.
+Emails and the `/brand` page read these names. The site itself loads its fonts in `app/layout.tsx`, so to change the site's fonts you also change the Google Font imports there. Use Google Fonts names.
+
+## Logo
+
+Replace `public/brand/logo.svg` with your logo, as an SVG. It's used in:
+
+- The navigation bar and footer
+- The admin panel
+- The `/brand` page (as a download)
+- Search engine data about your organization
+
+The template ships a placeholder. The [doctor](/admin/doctor) flags it until you replace it.
+
+The logo shows small (about 38 pixels) next to your short name, so a square mark works best.
+
+## Favicon
+
+Replace `public/favicon.svg` with your icon. Browsers show it in the tab. Also replace `app/favicon.ico` if you want older browsers to show your icon.
+
+The doctor flags the template's placeholder.
+
+## Share Image
+
+`public/og/default.png` is the preview image when someone shares a page on social media or in a chat. Make it **1200×630** pixels, PNG.
+
+The template ships a placeholder, and the doctor flags it until you replace it. Posts and events can set their own share image in the editor; every other page uses this one.
 
 ## Programs
 
-Programs define what your meetup does. They're shown in the "What We Do" and "About" sections on the homepage.
+Programs describe what your meetup does. They appear on the home page, the events page and in `/llms.txt`.
 
 ```typescript
 programs: [
@@ -53,47 +80,39 @@ programs: [
   },
   {
     name: "bitdevs",
-    description: "Technical developer discussions on Bitcoin Core and Lightning.",
+    description: "Technical discussions on Bitcoin Core and Lightning.",
   },
 ],
 ```
 
-Add, remove, or reorder programs as needed. Each gets a numbered card on the homepage.
-
-## Brand Assets
-
-### Logo
-
-Place your logo at `public/brand/logo.svg` (or `logo.png`). It's used in:
-- Navigation bar
-- Footer
-- Brand kit page
-
-The default is a placeholder Bitcoin symbol. Replace it with your organization's logo.
-
-### Favicon
-
-Place at `public/favicon.svg` (or `favicon.ico`). Shows in browser tabs.
-
-### Social Preview (OG Image)
-
-Place at `public/og/default.png` (1200x630px recommended). Used when your site is shared on social media.
+Add, remove or reorder them. The doctor reminds you while you still have the template's two defaults.
 
 ## Navigation
 
-The nav links are configured in `site.config.ts → nav.links`:
+The top links come from `site.config.ts` → `nav.links`, in order:
 
 ```typescript
 nav: {
-  links: ["about", "events", "posts", "education", "donate", "contact"],
+  links: ["about", "events", "get-involved", "posts", "education", "partners", "map", "store", "contact"],
 },
 ```
 
-Each entry maps to a route. Remove entries to hide pages from the nav.
+The available links are `about`, `events`, `get-involved`, `posts`, `education`, `partners`, `map`, `store`, `photos`, `media` and `contact`. Remove one to drop it from the nav.
+
+A link whose feature is off hides on its own, so you can leave it in the list:
+
+| Link | Shows when |
+|------|-----------|
+| `get-involved` | `portal.enabled` is `true` |
+| `store` | `store.enabled` is `true` |
+| `partners` | `content/partners.json` has partners |
+| `media` | `media.embedUrl` is set |
+
+**Donate** isn't in this list. It's a separate button, shown when `donations.enabled` is `true`.
 
 ## Footer
 
-The footer tagline is set in `site.config.ts → footer.tagline`:
+The footer tagline is in `site.config.ts` → `footer.tagline`:
 
 ```typescript
 footer: {
@@ -101,19 +120,19 @@ footer: {
 },
 ```
 
-The footer columns (Foundation, Resources) are defined in `app/footer.tsx` and can be customized there directly.
+The footer also shows your address, EIN, state registration and social links from `site.config.ts`. Its link columns are defined in `app/footer.tsx`; edit that file to change them. Links to pages that are turned off hide themselves.
 
 ## Social Links
 
-Configure in `site.config.ts → socials`:
+Set them in `site.config.ts` → `socials`:
 
 ```typescript
 socials: {
   x: "https://x.com/yourmeetup",
   youtube: "https://youtube.com/@yourmeetup",
   instagram: "https://instagram.com/yourmeetup",
-  // Also supports: facebook, github, nostr
+  // Also: facebook, github, nostr
 },
 ```
 
-Only configured socials appear in the footer. Omit any you don't use.
+Only the ones you set appear, in the footer and in emails.

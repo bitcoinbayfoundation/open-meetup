@@ -1,83 +1,99 @@
-import { auth } from "@/lib/auth";
-import { resend } from "@/lib/resend";
-import { headers } from "next/headers";
-import { NextResponse } from "next/server";
+import { requireAdminApi } from '@/lib/require-admin'
+import { AUDIENCE_ID, resend, resendNotConfigured, subscribeContact } from '@/lib/resend'
+import { parseBody } from '@/lib/request-body'
+import { hasText } from '@/lib/text'
+import { log } from '@/lib/logger'
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
-const AUDIENCE_ID = process.env.RESEND_AUDIENCE_ID;
+const logger = log('api/admin/contacts')
+
+const NewContact = z.object({
+  email: z.string({ error: 'Email is required' }).min(1, 'Email is required'),
+  firstName: z.string().nullish(),
+  lastName: z.string().nullish(),
+})
+
+const ContactUpdate = z.object({
+  id: z.string({ error: 'Contact ID required' }).min(1, 'Contact ID required'),
+  firstName: z.string().nullish(),
+  lastName: z.string().nullish(),
+  unsubscribed: z.boolean().nullish(),
+})
 
 export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized GET attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  if (!AUDIENCE_ID) {
-    return NextResponse.json(
-      { error: "RESEND_AUDIENCE_ID not configured" },
-      { status: 500 },
-    );
+  logger.info('GET entry')
+
+  if (!resend || !hasText(AUDIENCE_ID)) return resendNotConfigured()
+
+  const { data, error } = await resend.contacts.list({ audienceId: AUDIENCE_ID })
+
+  if (error !== null) {
+    logger.error('resend list error', { error: error.message })
+    return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  const { data, error } = await resend.contacts.list({ audienceId: AUDIENCE_ID });
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json({ contacts: data?.data ?? [] });
+  logger.info('contacts fetched', { count: data.data.length })
+  return NextResponse.json({ contacts: data.data })
 }
 
 export async function POST(request: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized POST attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  if (!AUDIENCE_ID) {
-    return NextResponse.json(
-      { error: "RESEND_AUDIENCE_ID not configured" },
-      { status: 500 },
-    );
+  logger.info('POST entry')
+
+  if (!resend || !hasText(AUDIENCE_ID)) return resendNotConfigured()
+
+  const parsed = await parseBody(request, NewContact)
+  if (!parsed.ok) {
+    logger.warn('validation error', { status: parsed.response.status })
+    return parsed.response
   }
+  const { email, firstName, lastName } = parsed.data
 
-  const { email, firstName, lastName } = await request.json();
-
-  if (!email) {
-    return NextResponse.json({ error: "Email is required" }, { status: 400 });
-  }
-
-  const { data, error } = await resend.contacts.create({
+  const { data, error } = await subscribeContact({
     audienceId: AUDIENCE_ID,
     email,
-    firstName: firstName || undefined,
-    lastName: lastName || undefined,
-  });
+    firstName: hasText(firstName) ? firstName : undefined,
+    lastName: hasText(lastName) ? lastName : undefined,
+  })
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error !== null) {
+    logger.error('resend create error', { error: error.message })
+    return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  return NextResponse.json(data, { status: 201 });
+  logger.info('contact created', { contactId: data.id })
+  return NextResponse.json(data, { status: 201 })
 }
 
 export async function PUT(request: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized PUT attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  if (!AUDIENCE_ID) {
-    return NextResponse.json(
-      { error: "RESEND_AUDIENCE_ID not configured" },
-      { status: 500 },
-    );
-  }
+  logger.info('PUT entry')
 
-  const { id, firstName, lastName, unsubscribed } = await request.json();
+  if (!resend || !hasText(AUDIENCE_ID)) return resendNotConfigured()
 
-  if (!id) {
-    return NextResponse.json({ error: "Contact ID required" }, { status: 400 });
+  const parsed = await parseBody(request, ContactUpdate)
+  if (!parsed.ok) {
+    logger.warn('validation error', { status: parsed.response.status })
+    return parsed.response
   }
+  const { id, firstName, lastName, unsubscribed } = parsed.data
 
   const { data, error } = await resend.contacts.update({
     audienceId: AUDIENCE_ID,
@@ -85,43 +101,46 @@ export async function PUT(request: Request) {
     firstName: firstName ?? undefined,
     lastName: lastName ?? undefined,
     unsubscribed: unsubscribed ?? undefined,
-  });
+  })
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error !== null) {
+    logger.error('resend update error', { id, error: error.message })
+    return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  return NextResponse.json(data);
+  logger.info('contact updated', { id })
+  return NextResponse.json(data)
 }
 
 export async function DELETE(request: Request) {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized DELETE attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  if (!AUDIENCE_ID) {
-    return NextResponse.json(
-      { error: "RESEND_AUDIENCE_ID not configured" },
-      { status: 500 },
-    );
-  }
+  logger.info('DELETE entry')
 
-  const { searchParams } = new URL(request.url);
-  const contactId = searchParams.get("id");
+  if (!resend || !hasText(AUDIENCE_ID)) return resendNotConfigured()
 
-  if (!contactId) {
-    return NextResponse.json({ error: "Contact ID required" }, { status: 400 });
+  const { searchParams } = new URL(request.url)
+  const contactId = searchParams.get('id')
+
+  if (!hasText(contactId)) {
+    logger.warn('validation error: contact ID missing')
+    return NextResponse.json({ error: 'Contact ID required' }, { status: 400 })
   }
 
   const { error } = await resend.contacts.remove({
     audienceId: AUDIENCE_ID,
     id: contactId,
-  });
+  })
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error !== null) {
+    logger.error('resend remove error', { contactId, error: error.message })
+    return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  return NextResponse.json({ ok: true });
+  logger.info('contact deleted', { contactId })
+  return NextResponse.json({ ok: true })
 }
