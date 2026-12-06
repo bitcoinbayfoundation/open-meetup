@@ -113,7 +113,7 @@ ${pc.bold("Modes:")}
 
 ${pc.bold("Examples:")}
   npx @bitcoinbay/open-meetup my-meetup
-  npx @bitcoinbay/open-meetup --yes --name "Tampa Bitcoiners"
+  npx @bitcoinbay/open-meetup --yes --name "Austin Bitcoiners"
   echo '{"org":{"name":"ATX Bitcoin"},...}' | npx @bitcoinbay/open-meetup --agent
   npx @bitcoinbay/open-meetup --agent --config config.json
 `);

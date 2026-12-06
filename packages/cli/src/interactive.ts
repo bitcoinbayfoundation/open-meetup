@@ -2,7 +2,7 @@ import * as p from "@clack/prompts";
 import pc from "picocolors";
 import type { ScaffoldInput } from "./schemas.js";
 import { DEFAULTS } from "./defaults.js";
-import { getStateAbbrev } from "./states.js";
+import { getStateAbbrev, getStateTimezone } from "./states.js";
 import { AVAILABLE_PROGRAMS, DEFAULT_PROGRAMS, type Program } from "./programs.js";
 
 export async function runInteractive(dirArg?: string): Promise<ScaffoldInput> {
@@ -31,15 +31,25 @@ export async function runInteractive(dirArg?: string): Promise<ScaffoldInput> {
 
   const location = await p.group({
     city: () =>
-      p.text({ message: "City", placeholder: "Tampa Bay", validate: (v) => (v.length < 1 ? "Required" : undefined) }),
+      p.text({ message: "City", placeholder: "Austin", validate: (v) => (v.length < 1 ? "Required" : undefined) }),
     state: () =>
-      p.text({ message: "State", placeholder: "Florida", validate: (v) => (v.length < 1 ? "Required" : undefined) }),
-    streetAddress: () => p.text({ message: "Street address (optional)", placeholder: "1101 Fourth St S" }),
-    locality: () => p.text({ message: "City/locality for address (optional)", placeholder: "Saint Petersburg" }),
-    postalCode: () => p.text({ message: "Postal code (optional)", placeholder: "33701" }),
+      p.text({ message: "State", placeholder: "Texas", validate: (v) => (v.length < 1 ? "Required" : undefined) }),
+    streetAddress: () => p.text({ message: "Street address (optional)", placeholder: "123 Main St" }),
+    locality: () => p.text({ message: "City/locality for address (optional)", placeholder: "Austin" }),
+    postalCode: () => p.text({ message: "Postal code (optional)", placeholder: "78701" }),
   });
 
   if (p.isCancel(location)) { p.outro(pc.dim("Goodbye!")); process.exit(0); }
+
+  const suggestedZone = getStateTimezone(getStateAbbrev(location.state as string));
+  const timezone = await p.text({
+    message: "Timezone for event times (IANA name)",
+    placeholder: suggestedZone,
+    initialValue: suggestedZone,
+    validate: (v) => (Intl.supportedValuesOf("timeZone").includes(v) ? undefined : "Use an IANA name like America/Chicago"),
+  });
+
+  if (p.isCancel(timezone)) { p.outro(pc.dim("Goodbye!")); process.exit(0); }
 
   const contact = await p.group({
     email: () =>
@@ -95,6 +105,20 @@ export async function runInteractive(dirArg?: string): Promise<ScaffoldInput> {
   });
 
   if (p.isCancel(notifProvider)) { p.outro(pc.dim("Goodbye!")); process.exit(0); }
+
+  const features = await p.multiselect({
+    message: "Optional features (space to toggle; you can turn these on later in site.config.ts)",
+    options: [
+      { value: "donations", label: "Donations", hint: "Bitcoin and card checkout through Zaprite" },
+      { value: "store", label: "Merch store", hint: "products and orders, checkout through Zaprite" },
+      { value: "portal", label: "Get Involved portal", hint: "bounties paid in sats, volunteers, public ledger" },
+    ],
+    initialValues: ["donations"],
+    required: false,
+  });
+
+  if (p.isCancel(features)) { p.outro(pc.dim("Goodbye!")); process.exit(0); }
+  const on = (feature: string) => (features as string[]).includes(feature);
 
   // Programs
   const selectedPrograms = await p.multiselect({
@@ -185,6 +209,10 @@ export async function runInteractive(dirArg?: string): Promise<ScaffoldInput> {
       email: contact.email as string,
       domain: contact.domain as string,
     },
+    timezone: timezone as string,
+    donations: { enabled: on("donations") },
+    store: { enabled: on("store") },
+    portal: { enabled: on("portal") },
     socials: {
       x: (socials.x as string) || undefined,
       youtube: (socials.youtube as string) || undefined,
