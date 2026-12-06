@@ -1,110 +1,32 @@
-import config from "@/site.config";
+import { z } from 'zod'
+import { log } from './logger'
+import {
+  GROUP_URLNAME,
+  groupEvents,
+  meetupFetch,
+  MutationErrors,
+  throwIfErrors,
+} from './meetup-client'
+import { hasText } from './text'
 
-const MEETUP_API_URL = "https://api.meetup.com/gql-ext";
-const GROUP_URLNAME = config.meetup?.groupSlug ?? "";
+export { isMeetupConfigured } from './meetup-client'
+export { uploadMeetupEventPhoto } from './meetup-photo'
 
-export const isMeetupConfigured = !!(
-  GROUP_URLNAME &&
-  process.env.MEETUP_CLIENT_ID &&
-  process.env.MEETUP_CLIENT_SECRET &&
-  (process.env.MEETUP_OAUTH_TOKEN || process.env.MEETUP_OAUTH_REFRESH_TOKEN)
-);
+const logger = log('meetup')
 
-let cachedAccessToken: string | null = null;
+const VenueNode = z.object({
+  venue: z.object({ id: z.string().nullish(), name: z.string().nullish() }).nullish(),
+})
 
-async function refreshAccessToken(): Promise<string> {
-  const clientId = process.env.MEETUP_CLIENT_ID;
-  const clientSecret = process.env.MEETUP_CLIENT_SECRET;
-  const refreshToken = process.env.MEETUP_OAUTH_REFRESH_TOKEN;
-
-  if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error(
-      "Missing MEETUP_CLIENT_ID, MEETUP_CLIENT_SECRET, or MEETUP_OAUTH_REFRESH_TOKEN",
-    );
-  }
-
-  const res = await fetch("https://secure.meetup.com/oauth2/access", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-    }),
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Meetup token refresh failed ${res.status}: ${text}`);
-  }
-
-  const data = await res.json();
-  if (data.error) {
-    throw new Error(`Meetup token refresh error: ${data.error}`);
-  }
-
-  cachedAccessToken = data.access_token;
-  return data.access_token;
-}
-
-async function getAccessToken(): Promise<string> {
-  if (cachedAccessToken) return cachedAccessToken;
-
-  const token = process.env.MEETUP_OAUTH_TOKEN;
-  if (token) {
-    cachedAccessToken = token;
-    return token;
-  }
-
-  return refreshAccessToken();
-}
-
-async function meetupFetch(query: string, variables: Record<string, unknown>) {
-  let token = await getAccessToken();
-
-  let res = await fetch(MEETUP_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-
-  // If unauthorized, try refreshing the token once
-  if (res.status === 401) {
-    token = await refreshAccessToken();
-    res = await fetch(MEETUP_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ query, variables }),
-    });
-  }
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Meetup API error ${res.status}: ${text}`);
-  }
-
-  const json = await res.json();
-  if (json.errors?.length) {
-    throw new Error(
-      `Meetup GraphQL error: ${json.errors.map((e: { message: string }) => e.message).join(", ")}`,
-    );
-  }
-
-  return json.data;
-}
-
-export async function findVenueId(): Promise<string | null> {
+export async function findVenueId(venueName?: string): Promise<string | null> {
+  // Fetch a wider window so we can match a specific venue name from past events.
+  // Meetup doesn't expose a venue-by-name query, so we rely on the group having
+  // used the venue at least once before. Uses the same `events(first:)` shape as
+  // before — just widened — to avoid schema-guessing.
   const data = await meetupFetch(
     `query($urlname: String!) {
       groupByUrlname(urlname: $urlname) {
-        events(first: 5) {
+        events(first: 50) {
           edges {
             node {
               venue {
@@ -117,37 +39,60 @@ export async function findVenueId(): Promise<string | null> {
       }
     }`,
     { urlname: GROUP_URLNAME },
-  );
+    groupEvents(VenueNode),
+  )
 
-  const group = data.groupByUrlname;
-  const allEvents = group.events?.edges ?? [];
+  const venues = (data.groupByUrlname?.events?.edges ?? []).map((edge) => edge.node.venue)
 
-  for (const edge of allEvents) {
-    if (edge.node?.venue?.id) {
-      return edge.node.venue.id;
+  // If a name is provided, try to match it (case-insensitive, trimmed).
+  if (hasText(venueName)) {
+    const wanted = venueName.trim().toLowerCase()
+    const named = venues.find(
+      (v) => hasText(v?.id) && v.name != null && v.name.trim().toLowerCase() === wanted,
+    )
+    if (named && hasText(named.id)) {
+      logger.info('found venue id by name', { venueId: named.id, venueName: named.name })
+      return named.id
     }
+    logger.info('no venue matched by name; falling back to most recent', { venueName })
   }
 
-  return null;
+  // Fallback: most recent non-null venue (previous behavior).
+  const recent = venues.find((v) => hasText(v?.id))
+  if (recent && hasText(recent.id)) {
+    logger.info('found venue id (fallback)', { venueId: recent.id, venueName: recent.name })
+    return recent.id
+  }
+
+  logger.info('no venue id found')
+  return null
 }
 
+/** An ISO 8601 duration in minutes between two instants. */
+function durationBetween(start: Date, endAt: string): string {
+  return `PT${Math.round((new Date(endAt).getTime() - start.getTime()) / 60000)}M`
+}
+
+const CreateEventResult = z.object({
+  createEvent: z.object({
+    event: z.object({ id: z.string().nullish(), eventUrl: z.string() }).nullish(),
+    errors: MutationErrors,
+  }),
+})
+
 export async function createMeetupEvent(event: {
-  title: string;
-  description: string;
-  startAt: string;
-  endAt?: string | null;
-  venueId?: string;
+  title: string
+  description: string
+  startAt: string
+  endAt?: string | null
+  venueId?: string
+  howToFindUs?: string
 }): Promise<{ meetupEventId: string; meetupUrl: string }> {
-  let venueId = event.venueId;
+  logger.info('creating meetup event', { title: event.title })
+  const venueId = hasText(event.venueId) ? event.venueId : ((await findVenueId()) ?? undefined)
 
-  if (!venueId) {
-    venueId = (await findVenueId()) ?? undefined;
-  }
-
-  const startDate = new Date(event.startAt);
-  const duration = event.endAt
-    ? `PT${Math.round((new Date(event.endAt).getTime() - startDate.getTime()) / 60000)}M`
-    : "PT120M";
+  const startDate = new Date(event.startAt)
+  const duration = hasText(event.endAt) ? durationBetween(startDate, event.endAt) : 'PT120M'
 
   const data = await meetupFetch(
     `mutation($input: CreateEventInput!) {
@@ -170,59 +115,75 @@ export async function createMeetupEvent(event: {
         description: event.description,
         startDateTime: startDate.toISOString(),
         duration,
-        ...(venueId ? { venueId } : {}),
-        publishStatus: "PUBLISHED",
+        ...(hasText(venueId) ? { venueId } : {}),
+        ...(hasText(event.howToFindUs) ? { howToFindUs: event.howToFindUs } : {}),
+        publishStatus: 'PUBLISHED',
       },
     },
-  );
+    CreateEventResult,
+  )
 
-  const result = data.createEvent;
-  if (result.errors?.length) {
-    throw new Error(
-      `Meetup create event error: ${result.errors.map((e: { message: string }) => e.message).join(", ")}`,
-    );
+  const result = data.createEvent
+  throwIfErrors('Meetup create event error', result.errors)
+  const created = result.event
+  if (!created || !hasText(created.id)) {
+    throw new Error('Meetup create returned no event')
   }
 
+  logger.info('meetup event created', {
+    meetupEventId: created.id,
+    meetupUrl: created.eventUrl,
+  })
   return {
-    meetupEventId: result.event.id,
-    meetupUrl: result.event.eventUrl,
-  };
+    meetupEventId: created.id,
+    meetupUrl: created.eventUrl,
+  }
 }
 
 export function extractMeetupEventId(meetupUrl: string): string | null {
-  // URL format: https://www.meetup.com/tampa-bay-bitcoin/events/305234567/
-  const match = meetupUrl.match(/\/events\/(\d+)/);
-  return match ? match[1] : null;
+  // URL format: https://www.meetup.com/<group>/events/305234567/
+  const match = meetupUrl.match(/\/events\/(\d+)/)
+  return match ? match[1] : null
 }
+
+/** The fields of Meetup's EditEventInput we set. */
+interface EditEventInput {
+  eventId: string
+  title?: string
+  description?: string
+  howToFindUs?: string
+  startDateTime?: string
+  duration?: string
+  venueId?: string
+}
+
+const EditEventResult = z.object({ editEvent: z.object({ errors: MutationErrors }) })
 
 export async function editMeetupEvent(
   meetupEventId: string,
   event: {
-    title?: string;
-    description?: string;
-    startAt?: string;
-    endAt?: string | null;
-    venueId?: string;
+    title?: string
+    description?: string
+    startAt?: string
+    endAt?: string | null
+    venueId?: string
+    howToFindUs?: string
   },
 ): Promise<void> {
-  const input: Record<string, unknown> = { eventId: meetupEventId };
+  logger.info('editing meetup event', { meetupEventId })
+  const input: EditEventInput = { eventId: meetupEventId }
 
-  if (event.title) input.title = event.title;
-  if (event.description) input.description = event.description;
+  if (hasText(event.title)) input.title = event.title
+  if (hasText(event.description)) input.description = event.description
+  if (event.howToFindUs !== undefined) input.howToFindUs = event.howToFindUs
 
-  if (event.startAt) {
-    const startDate = new Date(event.startAt);
-    input.startDateTime = startDate.toISOString();
-
-    if (event.endAt) {
-      const duration = Math.round(
-        (new Date(event.endAt).getTime() - startDate.getTime()) / 60000,
-      );
-      input.duration = `PT${duration}M`;
-    }
+  if (hasText(event.startAt)) {
+    const startDate = new Date(event.startAt)
+    input.startDateTime = startDate.toISOString()
+    if (hasText(event.endAt)) input.duration = durationBetween(startDate, event.endAt)
   }
 
-  if (event.venueId) input.venueId = event.venueId;
+  if (hasText(event.venueId)) input.venueId = event.venueId
 
   const data = await meetupFetch(
     `mutation($input: EditEventInput!) {
@@ -238,89 +199,62 @@ export async function editMeetupEvent(
       }
     }`,
     { input },
-  );
+    EditEventResult,
+  )
 
-  const result = data.editEvent;
-  if (result.errors?.length) {
-    throw new Error(
-      `Meetup edit event error: ${result.errors.map((e: { message: string }) => e.message).join(", ")}`,
-    );
-  }
+  throwIfErrors('Meetup edit event error', data.editEvent.errors)
+  logger.info('meetup event edited', { meetupEventId })
 }
 
-export async function getMeetupEventById(
-  meetupEventId: string,
-): Promise<MeetupEvent> {
-  const data = await meetupFetch(
-    `query($id: ID!) {
-      event(id: $id) {
-        ${EVENT_FIELDS}
-      }
-    }`,
-    { id: meetupEventId },
-  );
+const DeleteEventResult = z.object({
+  deleteEvent: z.object({ success: z.boolean().nullish(), errors: MutationErrors }),
+})
 
-  return mapEventNode(data.event);
-}
-
-export async function uploadMeetupEventPhoto(
-  meetupEventId: string,
-  imageUrl: string,
-): Promise<void> {
-  // Step 1: Create photo placeholder
+export async function deleteMeetupEvent(meetupEventId: string): Promise<void> {
+  logger.info('deleting meetup event', { meetupEventId })
   const data = await meetupFetch(
-    `mutation($input: GroupEventPhotoCreateInput!) {
-      createGroupEventPhoto(input: $input) {
-        uploadUrl
-        photo {
-          id
+    `mutation($input: DeleteEventInput!) {
+      deleteEvent(input: $input) {
+        success
+        errors {
+          message
+          code
+          field
         }
       }
     }`,
-    {
-      input: {
-        groupId: meetupEventId,
-        photoType: "GROUP_PHOTO",
-        contentType: "JPEG",
-        setAsMain: true,
-      },
-    },
-  );
+    { input: { eventId: meetupEventId, removeFromCalendar: true } },
+    DeleteEventResult,
+  )
 
-  const uploadUrl = data.createGroupEventPhoto?.uploadUrl;
-  if (!uploadUrl) return;
-
-  // Step 2: Fetch the image and upload it
-  const imageRes = await fetch(imageUrl);
-  if (!imageRes.ok) return;
-
-  const imageBuffer = await imageRes.arrayBuffer();
-
-  await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": "image/jpeg" },
-    body: imageBuffer,
-  });
+  const result = data.deleteEvent
+  const errors = result.errors ?? []
+  if (errors.length > 0 || result.success !== true) {
+    const messages = errors.map((e) => e.message).join(', ')
+    throw new Error(`Meetup delete event error: ${messages !== '' ? messages : 'no success flag'}`)
+  }
+  logger.info('meetup event deleted', { meetupEventId })
 }
 
 export interface MeetupEvent {
-  id: string;
-  title: string;
-  description: string;
-  dateTime: string;
-  endTime: string | null;
-  eventUrl: string;
-  going: number;
-  rsvpNames: string[];
+  id: string
+  title: string
+  /** Plain text: Meetup's HTML is converted on read. */
+  description: string
+  dateTime: string
+  endTime: string | null
+  eventUrl: string
+  going: number
+  rsvpNames: string[]
   venue: {
-    name: string;
-    address: string;
-    city: string;
-    state: string;
-  } | null;
+    name: string | null
+    address: string | null
+    city: string | null
+    state: string | null
+  } | null
   image: {
-    baseUrl: string;
-  } | null;
+    baseUrl: string
+  } | null
 }
 
 const EVENT_FIELDS = `
@@ -349,38 +283,132 @@ const EVENT_FIELDS = `
   featuredEventPhoto {
     highResUrl
   }
-`;
+`
 
-interface RsvpEdge {
-  node: { member: { name: string } };
+/** An event as EVENT_FIELDS reads it. */
+const EventNode = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string().nullish(),
+  dateTime: z.string(),
+  endTime: z.string().nullish(),
+  eventUrl: z.string(),
+  rsvps: z
+    .object({
+      totalCount: z.number(),
+      edges: z
+        .array(z.object({ node: z.object({ member: z.object({ name: z.string() }) }) }))
+        .nullish(),
+    })
+    .nullish(),
+  venue: z
+    .object({
+      name: z.string().nullable(),
+      address: z.string().nullable(),
+      city: z.string().nullable(),
+      state: z.string().nullable(),
+    })
+    .nullish(),
+  featuredEventPhoto: z.object({ highResUrl: z.string().nullish() }).nullish(),
+})
+
+const NAMED_ENTITIES: Record<string, string> = {
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  rdquo: '\u201d',
+  ldquo: '\u201c',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
 }
 
-function mapEventNode(node: Record<string, unknown>): MeetupEvent {
-  const n = node as Record<string, unknown>;
-  const rsvps = n.rsvps as {
-    totalCount: number;
-    edges?: RsvpEdge[];
-  } | null;
+/** True for code points that are safe to put in Postgres TEXT. */
+function isPrintableCodePoint(n: number): boolean {
+  if (n === 0x09 || n === 0x0a || n === 0x0d) return true
+  if (n < 0x20 || n === 0x7f) return false
+  if (n >= 0xd800 && n <= 0xdfff) return false // lone surrogates
+  return n <= 0x10ffff
+}
 
+/** Decodes entities in one pass, so "&amp;lt;" stays "&lt;". */
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
+    if (code[0] === '#') {
+      const n =
+        code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10)
+      return isPrintableCodePoint(n) ? String.fromCodePoint(n) : ''
+    }
+    if (code.toLowerCase() === 'amp') return '&'
+    return NAMED_ENTITIES[code.toLowerCase()] ?? whole
+  })
+}
+
+/** The first capture group that took part in the match: an alternation leaves the others undefined. */
+function firstGroup(match: RegExpExecArray): string | undefined {
+  const groups: (string | undefined)[] = match.slice(1)
+  return groups.find((group) => group !== undefined)
+}
+
+/** Meetup returns descriptions with some HTML; local events store plain text. */
+function toPlainText(html: string): string {
+  const text = html
+    // Keep link targets: "<a href=X>label</a>" becomes "label (X)".
+    .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_m, attrs: string, inner: string) => {
+      const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs)
+      const url = href ? firstGroup(href) : ''
+      const label = inner.replace(/<[^>]+>/g, '').trim()
+      if (!hasText(url)) return label
+      return label !== '' && label !== url ? `${label} (${url})` : url
+    })
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '\n- ')
+    .replace(/<\/(p|div|h[1-6]|ul|ol)>/gi, '\n\n')
+    .replace(/<[^>]+>/g, '')
+  return decodeEntities(text)
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function mapEventNode(n: z.infer<typeof EventNode>): MeetupEvent {
+  const photoUrl = n.featuredEventPhoto?.highResUrl
   return {
-    id: n.id as string,
-    title: n.title as string,
-    description: (n.description as string) ?? "",
-    dateTime: n.dateTime as string,
-    endTime: (n.endTime as string) ?? null,
-    eventUrl: n.eventUrl as string,
-    going: rsvps?.totalCount ?? 0,
-    rsvpNames: (rsvps?.edges ?? []).map((e) => e.node.member.name),
-    venue: n.venue as MeetupEvent["venue"],
-    image: n.featuredEventPhoto
-      ? { baseUrl: (n.featuredEventPhoto as { highResUrl: string }).highResUrl }
-      : null,
-  };
+    id: n.id,
+    title: n.title,
+    description: toPlainText(n.description ?? ''),
+    dateTime: n.dateTime,
+    endTime: n.endTime ?? null,
+    eventUrl: n.eventUrl,
+    going: n.rsvps?.totalCount ?? 0,
+    rsvpNames: (n.rsvps?.edges ?? []).map((e) => e.node.member.name),
+    venue: n.venue ?? null,
+    image: hasText(photoUrl) ? { baseUrl: photoUrl } : null,
+  }
+}
+
+export async function getMeetupEventById(meetupEventId: string): Promise<MeetupEvent> {
+  logger.info('fetching meetup event by id', { meetupEventId })
+  const data = await meetupFetch(
+    `query($id: ID!) {
+      event(id: $id) {
+        ${EVENT_FIELDS}
+      }
+    }`,
+    { id: meetupEventId },
+    z.object({ event: EventNode }),
+  )
+
+  return mapEventNode(data.event)
 }
 
 export async function getMeetupEvents(): Promise<{
-  upcoming: MeetupEvent[];
-  past: MeetupEvent[];
+  upcoming: MeetupEvent[]
+  past: MeetupEvent[]
 }> {
   const data = await meetupFetch(
     `query($urlname: String!) {
@@ -391,34 +419,40 @@ export async function getMeetupEvents(): Promise<{
       }
     }`,
     { urlname: GROUP_URLNAME },
-  );
+    groupEvents(EventNode),
+  )
 
-  const edges = data.groupByUrlname?.events?.edges ?? [];
-  const all = edges.map((edge: { node: Record<string, unknown> }) =>
-    mapEventNode(edge.node),
-  );
+  const edges = data.groupByUrlname?.events?.edges ?? []
+  const all = edges.map((edge) => mapEventNode(edge.node))
 
-  const now = new Date();
-  const upcoming: MeetupEvent[] = [];
-  const past: MeetupEvent[] = [];
-
-  for (const event of all) {
-    if (new Date(event.dateTime) >= now) {
-      upcoming.push(event);
-    } else {
-      past.push(event);
-    }
-  }
+  const now = new Date()
+  const isUpcoming = (event: MeetupEvent) => new Date(event.dateTime) >= now
 
   // Upcoming sorted ascending (soonest first), past stays descending (most recent first)
-  upcoming.sort(
-    (a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime(),
-  );
+  const upcoming = all
+    .filter(isUpcoming)
+    .toSorted((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime())
+  const past = all.filter((event) => !isUpcoming(event))
 
-  return { upcoming, past };
+  logger.info('fetched meetup events', { upcoming: upcoming.length, past: past.length })
+  return { upcoming, past }
 }
 
-export async function getGroupInfo() {
+/**
+ * The group as the admin debug page shows it. Loose: the response passes
+ * through whole, these are the fields it reads.
+ */
+export const MeetupGroupInfo = z.looseObject({
+  name: z.string(),
+  urlname: z.string(),
+  link: z.string(),
+  memberships: z.looseObject({ totalCount: z.number() }),
+  events: z.looseObject({ totalCount: z.number() }),
+})
+export type MeetupGroupInfo = z.infer<typeof MeetupGroupInfo>
+
+export async function getGroupInfo(): Promise<MeetupGroupInfo | null> {
+  logger.info('fetching group info')
   const data = await meetupFetch(
     `query($urlname: String!) {
       groupByUrlname(urlname: $urlname) {
@@ -452,7 +486,8 @@ export async function getGroupInfo() {
       }
     }`,
     { urlname: GROUP_URLNAME },
-  );
+    z.object({ groupByUrlname: MeetupGroupInfo.nullable() }),
+  )
 
-  return data.groupByUrlname;
+  return data.groupByUrlname
 }

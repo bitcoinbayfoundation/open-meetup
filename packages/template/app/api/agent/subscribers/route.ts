@@ -1,35 +1,51 @@
-import { requireApiKey } from "@/lib/require-api-key";
-import { resend } from "@/lib/resend";
-import { NextResponse } from "next/server";
+import { requireApiKey } from '@/lib/require-api-key'
+import { AUDIENCE_ID, resendNotConfigured, subscribeContact } from '@/lib/resend'
+import { parseBody } from '@/lib/request-body'
+import { hasText } from '@/lib/text'
+import { log } from '@/lib/logger'
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
-const AUDIENCE_ID = process.env.RESEND_AUDIENCE_ID;
+const logger = log('api/agent/subscribers')
+
+const NewSubscriber = z.object({
+  email: z.string({ error: 'Email is required' }).min(1, 'Email is required'),
+  name: z.string({ error: 'Name must be text' }).optional(),
+})
 
 export async function POST(request: Request) {
-  const auth = await requireApiKey(request);
-  if (!auth.ok) return auth.response;
+  const auth = await requireApiKey(request)
+  if (!auth.ok) return auth.response
 
-  const data = await request.json();
-
-  if (!data.email || typeof data.email !== "string") {
-    return NextResponse.json({ error: "Email is required" }, { status: 400 });
+  const parsed = await parseBody(request, NewSubscriber)
+  logger.info('POST entry', { userId: auth.userId })
+  if (!parsed.ok) {
+    logger.warn('validation error', { status: parsed.response.status })
+    return parsed.response
   }
+  const data = parsed.data
 
-  if (!AUDIENCE_ID) {
-    return NextResponse.json(
-      { error: "Newsletter is not configured" },
-      { status: 500 },
-    );
-  }
+  if (!hasText(AUDIENCE_ID)) return resendNotConfigured()
 
-  const firstName = data.name?.trim().split(" ")[0] || undefined;
-  const lastName = data.name?.trim().split(" ").slice(1).join(" ") || undefined;
+  const words = (data.name ?? '').trim().split(' ')
+  const first = words[0]
+  const rest = words.slice(1).join(' ')
 
-  await resend.contacts.create({
+  const result = await subscribeContact({
     audienceId: AUDIENCE_ID,
     email: data.email,
-    ...(firstName && { firstName }),
-    ...(lastName && { lastName }),
-  });
+    firstName: hasText(first) ? first : undefined,
+    lastName: rest === '' ? undefined : rest,
+  })
 
-  return NextResponse.json({ success: true }, { status: 201 });
+  if (result.error !== null) {
+    logger.error('newsletter provider rejected subscription', { error: result.error.message })
+    return NextResponse.json(
+      { error: 'Could not subscribe right now. Please try again.' },
+      { status: 502 },
+    )
+  }
+
+  logger.info('subscriber added successfully')
+  return NextResponse.json({ success: true }, { status: 201 })
 }

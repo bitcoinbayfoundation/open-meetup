@@ -1,52 +1,62 @@
-import { Metadata } from "next";
-import config from "@/site.config";
+import { Metadata } from 'next'
+import config from '@/site.config'
+import { hasText } from './text'
 
-const BASE = config.url;
+/** The share image every page falls back to. See the customization docs. */
+export const DEFAULT_OG_IMAGE = '/og/default.png'
 
 export const genMetadata = ({
   title,
   description,
   image,
   path,
+  noIndex,
 }: {
-  title?: string;
-  description?: string;
-  image?: string;
-  path?: string;
-}): Metadata => ({
-  title: title || config.org.name,
-  description:
-    description ||
-    config.org.description,
-  icons: {
-    icon: "/favicon.svg",
-  },
-  ...(path !== undefined && {
-    alternates: {
-      canonical: `${BASE}${path}`,
+  title?: string
+  description?: string
+  image?: string
+  path?: string
+  noIndex?: boolean
+}): Metadata => {
+  const pageTitle = hasText(title) ? title : config.org.name
+  const shareDescription = hasText(description) ? description : config.org.tagline
+  const shareImage = hasText(image) ? image : DEFAULT_OG_IMAGE
+  return {
+    title: pageTitle,
+    description: hasText(description) ? description : config.org.description,
+    icons: {
+      icon: '/favicon.svg',
     },
-  }),
-  openGraph: {
-    title: title || config.org.name,
-    description:
-      description ||
-      config.org.tagline,
-    images: [
-      {
-        url: image || "/og/home.png",
-        width: 1200,
-        height: 630,
-        alt: title || config.org.name,
+    ...(noIndex === true && {
+      robots: {
+        index: false,
+        follow: false,
+        googleBot: { index: false, follow: false },
       },
-    ],
-    type: "website",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: title || config.org.name,
-    description:
-      description ||
-      config.org.tagline,
-    images: [image || "/og/home.png"],
-  },
-});
+    }),
+    ...(path !== undefined && {
+      alternates: {
+        canonical: `${config.url}${path}`,
+      },
+    }),
+    openGraph: {
+      title: pageTitle,
+      description: shareDescription,
+      images: [
+        {
+          url: shareImage,
+          width: 1200,
+          height: 630,
+          alt: pageTitle,
+        },
+      ],
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: pageTitle,
+      description: shareDescription,
+      images: [shareImage],
+    },
+  }
+}

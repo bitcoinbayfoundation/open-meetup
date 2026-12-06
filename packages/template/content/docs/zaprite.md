@@ -1,15 +1,16 @@
 # Zaprite
 
-[Zaprite](https://zaprite.com) enables Bitcoin, Lightning, credit card, and bank transfer donations through a single checkout experience.
+[Zaprite](https://zaprite.com) runs checkout for your site: Bitcoin, Lightning, card and bank transfer, on one hosted page.
 
-**Optional.** Without Zaprite, the donate page still works but the quick-donate form shows a setup message. You can add Zaprite whenever you're ready to accept donations.
+**Optional.** Without Zaprite, `/donate` still shows your membership tiers, other ways to give and FAQs. Where the one-time donation form would be, it shows `donations.customDonateMessage` from `site.config.ts`, or "Online donations aren't set up yet. Contact us to give."
 
 ## What It Powers
 
-- **One-time donations** — visitors pick an amount on `/donate`, get redirected to Zaprite checkout
-- **Multiple payment methods** — Bitcoin (on-chain), Lightning, credit/debit card, ACH bank transfer
-- **Payment notifications** — Telegram/Slack alerts when a donation comes in
-- **Thank-you page** — donors return to `/donate/thank-you` after payment
+- **One-time donations**: visitors pick an amount on `/donate` and pay on Zaprite (needs `donations.enabled: true`)
+- **Store checkout**: buying merch at `/store` ([Store](/docs?tab=store))
+- **Fund a bounty**: `/get-involved/fund` on the [Get Involved portal](/docs?tab=portal)
+- **Payment alerts**: a Telegram or Slack message for every paid order ([Notifications](/docs?tab=telegram))
+- **Orders dashboard**: orders and totals at `/admin/zaprite` (in the admin menu when `donations.enabled` is `true`)
 
 ## Setup
 
@@ -17,7 +18,7 @@
 
 1. Go to [zaprite.com](https://zaprite.com) and sign up
 2. Complete your organization profile
-3. Connect your payment methods — follow Zaprite's onboarding to link your Bitcoin wallet, bank account, or card processor
+3. Connect your payment methods. Follow Zaprite's onboarding to link your Bitcoin wallet, bank account or card processor.
 
 > **Zaprite Docs:** [docs.zaprite.com](https://docs.zaprite.com)
 
@@ -25,7 +26,7 @@
 
 1. In Zaprite → **Settings** → **API**
 2. Click **Generate API Key**
-3. Copy the key (it's a UUID format)
+3. Copy the key
 
 ### 3. Add to Vercel
 
@@ -37,23 +38,37 @@ In your Vercel project → **Settings** → **Environment Variables**:
 
 Check all environments → **Save** → **Redeploy**.
 
-### 4. Set Up Webhooks (Optional)
+### 4. Turn On Donations
 
-To get Telegram/Slack notifications when someone donates:
+In `site.config.ts`:
+
+```typescript
+donations: {
+  enabled: true,
+},
+```
+
+This also shows the **Donate** button in the navigation and the **zaprite** entry in the admin menu. Push and redeploy.
+
+### 5. Set Up the Webhook
+
+The webhook tells your site when an order is paid. Payment alerts need it, and the store needs it to record orders.
 
 1. In Zaprite → **Settings** → **Webhooks**
-2. Add a webhook URL: `https://yourdomain.com/api/webhooks/zaprite`
-3. Select events: **Order Completed**
+2. Add the URL `https://example.com/api/webhooks/zaprite` (your domain)
+3. Select the order change event (`order.change`)
 4. Save
 
-This sends payment data to your site, which forwards a formatted notification to your Telegram group or Slack channel.
+The site looks each order up in Zaprite before acting on it, and ignores orders that aren't paid yet.
 
 ## How Donations Work
 
-1. Visitor picks an amount on `/donate`
-2. Your site creates a Zaprite checkout order via the API
-3. Visitor is redirected to Zaprite's hosted checkout page
-4. They pay with their preferred method
-5. After payment, they're redirected to `/donate/thank-you`
-6. You get a notification (if Telegram/Slack is set up)
+1. A visitor picks an amount on `/donate` (minimum $1)
+2. Your site creates a Zaprite order
+3. The visitor pays on Zaprite's checkout page
+4. Zaprite sends them back to `/donate/thank-you`
+5. The webhook fires and you get an alert
 
+## Membership Tiers
+
+Recurring membership tiers on `/donate` don't go through this integration. Each tier links to a recurring checkout you create yourself (Zaprite, Square, Stripe or any payment link). See **Donation Tiers** in the [Content Guide](/docs?tab=content-guide).

@@ -1,48 +1,20 @@
-import { requireApiKey } from "@/lib/require-api-key";
-import { createEvent, getAllEventsAdmin } from "@/lib/events";
-import { NextResponse } from "next/server";
+import { requireApiKey } from '@/lib/require-api-key'
+import { createEvent, getAllEventsAdmin } from '@/lib/events'
+import { parseBody } from '@/lib/request-body'
+import { hasText } from '@/lib/text'
+import { log } from '@/lib/logger'
+import { NextResponse } from 'next/server'
+import type { z } from 'zod'
+import { NewEvent } from './schema'
 
-export async function GET(request: Request) {
-  const auth = await requireApiKey(request);
-  if (!auth.ok) return auth.response;
+const logger = log('api/agent/events')
 
-  const url = new URL(request.url);
-  const status = url.searchParams.get("status");
-  const featured = url.searchParams.get("featured");
-  const since = url.searchParams.get("since");
-  const until = url.searchParams.get("until");
-  const upcoming = url.searchParams.get("upcoming");
-  const limit = url.searchParams.get("limit");
-
-  let events = await getAllEventsAdmin();
-
-  if (status) events = events.filter((e) => e.status === status);
-  if (featured !== null) events = events.filter((e) => e.is_free === (featured === "true"));
-  if (since) events = events.filter((e) => e.start_at >= since);
-  if (until) events = events.filter((e) => e.start_at <= until);
-  if (upcoming === "true") events = events.filter((e) => new Date(e.start_at) >= new Date());
-  if (limit) events = events.slice(0, parseInt(limit, 10));
-
-  return NextResponse.json(events);
-}
-
-export async function POST(request: Request) {
-  const auth = await requireApiKey(request);
-  if (!auth.ok) return auth.response;
-
-  const data = await request.json();
-
-  if (!data.title || typeof data.title !== "string") {
-    return NextResponse.json({ error: "Title is required" }, { status: 400 });
-  }
-  if (!data.start_at) {
-    return NextResponse.json({ error: "start_at is required" }, { status: 400 });
-  }
-
-  const event = await createEvent({
+/** The event to create from a POST body, with each omitted field's default. */
+function eventInput(data: z.output<typeof NewEvent>, authorId: string) {
+  return {
     title: data.title,
-    description: data.description ?? "",
-    author_id: auth.attributedUserId ?? auth.userId,
+    description: data.description ?? '',
+    author_id: authorId,
     hosts: data.hosts ?? null,
     start_at: data.start_at,
     end_at: data.end_at ?? null,
@@ -52,11 +24,54 @@ export async function POST(request: Request) {
     meetup_url: data.meetup_url ?? null,
     is_free: data.is_free ?? true,
     price: data.price ?? null,
-    status: data.status ?? "draft",
+    status: data.status ?? 'draft',
     meta_title: data.meta_title ?? null,
     meta_description: data.meta_description ?? null,
     og_image: data.og_image ?? null,
-  });
+  }
+}
 
-  return NextResponse.json(event, { status: 201 });
+export async function GET(request: Request) {
+  const auth = await requireApiKey(request)
+  if (!auth.ok) return auth.response
+
+  logger.info('GET entry', { userId: auth.userId })
+
+  const url = new URL(request.url)
+  const status = url.searchParams.get('status')
+  const featured = url.searchParams.get('featured')
+  const since = url.searchParams.get('since')
+  const until = url.searchParams.get('until')
+  const upcoming = url.searchParams.get('upcoming')
+  const limit = url.searchParams.get('limit')
+
+  let events = await getAllEventsAdmin()
+
+  if (hasText(status)) events = events.filter((e) => e.status === status)
+  if (featured !== null) events = events.filter((e) => e.is_free === (featured === 'true'))
+  if (hasText(since)) events = events.filter((e) => e.start_at >= since)
+  if (hasText(until)) events = events.filter((e) => e.start_at <= until)
+  if (upcoming === 'true') events = events.filter((e) => new Date(e.start_at) >= new Date())
+  if (hasText(limit)) events = events.slice(0, parseInt(limit, 10))
+
+  logger.info('events fetched', { count: events.length })
+  return NextResponse.json(events)
+}
+
+export async function POST(request: Request) {
+  const auth = await requireApiKey(request)
+  if (!auth.ok) return auth.response
+
+  const parsed = await parseBody(request, NewEvent)
+  if (!parsed.ok) {
+    logger.warn('validation error', { status: parsed.response.status, userId: auth.userId })
+    return parsed.response
+  }
+  const data = parsed.data
+  logger.info('POST entry', { title: data.title, userId: auth.userId })
+
+  const event = await createEvent(eventInput(data, auth.attributedUserId ?? auth.userId))
+
+  logger.info('event created', { eventId: event.id, title: event.title })
+  return NextResponse.json(event, { status: 201 })
 }

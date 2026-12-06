@@ -1,19 +1,24 @@
-import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { headers } from "next/headers";
-import { getGroupInfo } from "@/lib/meetup";
+import { NextResponse } from 'next/server'
+import { requireAdminApi } from '@/lib/require-admin'
+import { log } from '@/lib/logger'
+import { getGroupInfo } from '@/lib/meetup'
+
+const logger = log('api/admin/meetup')
 
 export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized GET attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
+  logger.info('GET entry')
   try {
-    const group = await getGroupInfo();
-    return NextResponse.json(group);
+    const group = await getGroupInfo()
+    return NextResponse.json(group)
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logger.error('failed to fetch meetup group info', { err })
+    const message = err instanceof Error ? err.message : 'Unknown error'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
 }

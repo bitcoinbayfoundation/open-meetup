@@ -1,0 +1,54 @@
+{
+  "tracks": [
+    {
+      "id": "meetups",
+      "label": "Meetups",
+      "blurb": "Work the door, crew the bigger events, host meetups where there isn't one yet, and bring new people in.",
+      "lead": null
+    },
+    {
+      "id": "businesses",
+      "label": "Businesses",
+      "blurb": "Get local merchants accepting bitcoin, keep the merchant map honest, and bring in sponsors.",
+      "lead": null
+    },
+    {
+      "id": "education",
+      "label": "Education",
+      "blurb": "Teach beginners at meetups, schools and clubs.",
+      "lead": null
+    },
+    {
+      "id": "reimbursements",
+      "label": "Reimbursements"
+    }
+  ],
+  "reviewers": "the organizers",
+  "nodeLeadBudgetSats": null,
+  "badges": [
+    {
+      "id": "first-block",
+      "name": "First Block",
+      "body": "First verified bounty.",
+      "earnedBy": { "paidClaims": 1 }
+    },
+    {
+      "id": "regular",
+      "name": "Regular",
+      "body": "Five verified bounties.",
+      "earnedBy": { "paidClaims": 5 }
+    },
+    { "id": "node-lead", "name": "Node Lead", "body": "Runs a track." },
+    { "id": "patron", "name": "Patron", "body": "Funds the work." }
+  ],
+  "meetupTopics": [
+    "Bitcoin for Beginners",
+    "Hardware Wallets 101",
+    "Privacy",
+    "Running a Node",
+    "Bitcoin for Business"
+  ],
+  "fundAmountsUsd": [50, 100, 250, 500],
+  "maxAwardSats": 1000000,
+  "faqs": []
+}

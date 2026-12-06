@@ -1,17 +1,20 @@
-import { auth } from "@/lib/auth";
-import { pool } from "@/lib/db";
-import { headers } from "next/headers";
-import { NextResponse } from "next/server";
+import { requireAdminApi } from '@/lib/require-admin'
+import { pool } from '@/lib/db'
+import { log } from '@/lib/logger'
+import { NextResponse } from 'next/server'
+
+const logger = log('api/users')
 
 export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await requireAdminApi()
   if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    logger.warn('unauthorized GET attempt')
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const { rows } = await pool.query(
-    `SELECT id, name FROM "user" ORDER BY name ASC`,
-  );
+  logger.info('GET entry')
+  const { rows } = await pool.query(`SELECT id, name FROM "user" ORDER BY name ASC`)
 
-  return NextResponse.json(rows);
+  logger.info('users fetched', { count: rows.length })
+  return NextResponse.json(rows)
 }
